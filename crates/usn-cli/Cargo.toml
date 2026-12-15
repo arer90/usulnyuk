@@ -27,3 +27,4 @@ usn-sbk.workspace = true
 usn-hwn.workspace = true
 usn-guard.workspace = true
 usn-mcp.workspace = true
+usn-dashboard.workspace = true

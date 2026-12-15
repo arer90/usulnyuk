@@ -1,0 +1,457 @@
+//! Embedded Ultra-Light Web Dashboard & Universal OpenAPI 3.1 Server (`usn-dashboard`)
+//!
+//! Zero Node/React/npm bloat (~8 KB HTML embedded via `include_str!`), serving:
+//! - `GET /` — Interactive Dark-Twilight Console (SBK + HWN + Governor + Hardware + 12/12 Red-Team)
+//! - `GET /openapi.json` — OpenAPI 3.1 schema for ChatGPT Custom GPT Actions, Gemini Extensions, LangChain, n8n
+//! - `POST /mcp` — Standard MCP JSON-RPC 2.0 endpoint (Claude / Gemini / Hermes / Cursor)
+//! - `GET /api/v1/status`, `POST /api/v1/sbk/scan`, `POST /api/v1/sbk/agent-guard`,
+//!   `GET /api/v1/hwn/cloak-demo`, `POST /api/v1/hwn/redteam`, `POST /api/v1/privacy/scrub`
+//!
+//! Security defaults:
+//! - Loopback-only (`127.0.0.1`) unless explicitly overridden (`allow_non_loopback`)
+//! - Optional Bearer token auth (required whenever non-loopback)
+//! - 5-second read/write socket timeouts + max 16 concurrent threads
+//! - Automatic `PrivacyScrubber` on all API outputs
+
+use serde_json::{json, Value};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+use std::time::Duration;
+use usn_crypto::{blake3_hash, CryptoTier};
+use usn_governor::WorkloadGovernor;
+use usn_hwn::{
+    redteam::{run_purple_team_drill, RedTeamCategory},
+    CloakedVault,
+};
+use usn_lowlevel::{apply_low_interference_priority, audit_memory_security, HardwareProfile};
+use usn_mcp::{handle_jsonrpc_line_with_privacy, McpScope};
+use usn_privacy::{audit_anonymity_posture, PrivacyMode, PrivacyScrubber};
+use usn_sbk::{evaluate_agent_action, SbkScanner};
+use usn_selfprotect::harden_process_memory;
+use usn_storage::check_disk_health;
+
+const DASHBOARD_HTML: &str = include_str!("index.html");
+
+/// OpenAPI 3.1 specification enabling plug-and-play integration with ChatGPT Custom GPT Actions,
+/// OpenAI Agents SDK, Gemini Function Calling / Extensions, LangChain, CrewAI, and n8n.
+pub fn openapi_3_1_schema(server_url: &str) -> Value {
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Usulnyuk (usn) — SBK & HWN Security Engine API",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": "Ultra-light Rust security API covering SBK (Saebyeok: Antivirus, AI Model Pickle/ZIP RCE Scanner, Agent Firewall), HWN (Hwanghon: Original Value Masking, Zero-Day Ransomware Freeze, Built-in MITRE/OWASP Red-Team), Bad-Sector Self-Healing, and Zero-Telemetry Privacy Scrubbing."
+        },
+        "servers": [{ "url": server_url }],
+        "components": {
+            "securitySchemes": {
+                "BearerAuth": { "type": "http", "scheme": "bearer" }
+            }
+        },
+        "security": [{ "BearerAuth": [] }],
+        "paths": {
+            "/api/v1/status": {
+                "get": {
+                    "operationId": "getUsulnyukStatus",
+                    "summary": "Get Zero-Interference Governor, Hardware ISA, Self-Protection, Privacy & Disk Health status",
+                    "responses": { "200": { "description": "JSON status report" } }
+                }
+            },
+            "/api/v1/sbk/scan": {
+                "post": {
+                    "operationId": "runSbkScan",
+                    "summary": "Run SBK (Saebyeok) AV, YARA, webshell & PyTorch Pickle/ZIP model backdoor scan",
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": { "path": { "type": "string" } },
+                                    "required": ["path"]
+                                }
+                            }
+                        }
+                    },
+                    "responses": { "200": { "description": "Scan report" } }
+                }
+            },
+            "/api/v1/sbk/agent-guard": {
+                "post": {
+                    "operationId": "evaluateAgentAction",
+                    "summary": "Evaluate an AI agent tool/command against SBK Agent Firewall before execution",
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "tool": { "type": "string" },
+                                        "action": { "type": "string" }
+                                    },
+                                    "required": ["tool", "action"]
+                                }
+                            }
+                        }
+                    },
+                    "responses": { "200": { "description": "Firewall verdict" } }
+                }
+            },
+            "/api/v1/hwn/cloak-demo": {
+                "get": {
+                    "operationId": "demoHwnOriginalMasking",
+                    "summary": "Demonstrate HWN Cloaked Original Value Masking (trusted vs hijacked AI caller)",
+                    "responses": { "200": { "description": "Cloak comparison" } }
+                }
+            },
+            "/api/v1/hwn/redteam": {
+                "post": {
+                    "operationId": "runHwnPurpleTeamDrill",
+                    "summary": "Run HWN safe sandboxed MITRE ATT&CK + OWASP Agentic AI Red-Team drill and return Scorecard",
+                    "requestBody": {
+                        "required": false,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "category": {
+                                            "type": "string",
+                                            "enum": ["all", "mitre", "owasp-ai", "resilience"]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "responses": { "200": { "description": "Purple-Team scorecard" } }
+                }
+            },
+            "/api/v1/privacy/scrub": {
+                "post": {
+                    "operationId": "scrubSensitivePii",
+                    "summary": "Scrub usernames, IPs, emails, PEM keys & API tokens using usn-privacy",
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": { "text": { "type": "string" } },
+                                    "required": ["text"]
+                                }
+                            }
+                        }
+                    },
+                    "responses": { "200": { "description": "Scrubbed output" } }
+                }
+            }
+        }
+    })
+}
+
+pub struct DashboardConfig {
+    pub bind_addr: String,
+    pub bearer_token: Option<String>,
+    pub privacy: PrivacyMode,
+    pub mcp_scope: McpScope,
+    pub allow_non_loopback: bool,
+}
+
+/// Start the embedded ultra-light web dashboard + OpenAPI 3.1 + MCP HTTP server.
+pub fn serve_dashboard(cfg: DashboardConfig) -> anyhow::Result<()> {
+    let parsed: SocketAddr = cfg.bind_addr.parse()?;
+    if !cfg.allow_non_loopback && !parsed.ip().is_loopback() {
+        anyhow::bail!(
+            "Refusing to expose Usulnyuk dashboard outside loopback (`{}`). Bind 127.0.0.1 behind SSH/WireGuard/mTLS or pass --allow-non-loopback with a strong token.",
+            cfg.bind_addr
+        );
+    }
+    if cfg.allow_non_loopback && cfg.bearer_token.as_deref().unwrap_or("").len() < 12 {
+        anyhow::bail!("Non-loopback dashboard requires a Bearer token of at least 12 characters (`USN_MCP_TOKEN`).");
+    }
+
+    let listener = TcpListener::bind(parsed)?;
+    let scrubber = Arc::new(PrivacyScrubber::new(cfg.privacy));
+    let token = Arc::new(cfg.bearer_token);
+    let bind_label = Arc::new(format!("http://{}", cfg.bind_addr));
+    let active = Arc::new(AtomicUsize::new(0));
+    const MAX_CONCURRENT: usize = 16;
+
+    eprintln!(
+        "Usulnyuk Dashboard ready at {bind_label}/  (OpenAPI: {bind_label}/openapi.json | MCP: {bind_label}/mcp | privacy={:?})",
+        cfg.privacy
+    );
+
+    for stream in listener.incoming().flatten() {
+        if active.load(Ordering::Relaxed) >= MAX_CONCURRENT {
+            let mut s = stream;
+            let _ = write_response(&mut s, "503 Service Unavailable", "application/json", b"{\"error\":\"busy\"}");
+            continue;
+        }
+        let sc = Arc::clone(&scrubber);
+        let tk = Arc::clone(&token);
+        let bl = Arc::clone(&bind_label);
+        let act = Arc::clone(&active);
+        let scope = cfg.mcp_scope;
+        let privacy = cfg.privacy;
+        act.fetch_add(1, Ordering::Relaxed);
+        std::thread::spawn(move || {
+            let _ = handle_dashboard_conn(stream, tk.as_deref(), &bl, privacy, scope, &sc);
+            act.fetch_sub(1, Ordering::Relaxed);
+        });
+    }
+    Ok(())
+}
+
+fn token_matches(auth_header: Option<&str>, expected: &str) -> bool {
+    let Some(h) = auth_header else {
+        return false;
+    };
+    let Some(provided) = h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")) else {
+        return false;
+    };
+    let a = blake3_hash(provided.trim().as_bytes());
+    let b = blake3_hash(expected.as_bytes());
+    let mut diff = 0u8;
+    for i in 0..32 {
+        diff |= a[i] ^ b[i];
+    }
+    diff == 0
+}
+
+pub fn handle_dashboard_conn(
+    mut stream: TcpStream,
+    expected_token: Option<&str>,
+    server_url: &str,
+    privacy: PrivacyMode,
+    mcp_scope: McpScope,
+    scrubber: &PrivacyScrubber,
+) -> io::Result<()> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut req_line = String::new();
+    if reader.read_line(&mut req_line)? == 0 {
+        return Ok(());
+    }
+    let parts: Vec<&str> = req_line.split_whitespace().collect();
+    if parts.len() < 2 {
+        return write_json(&mut stream, "400 Bad Request", &json!({"error": "bad request"}));
+    }
+    let method = parts[0];
+    let raw_path = parts[1];
+    let path = raw_path.split('?').next().unwrap_or(raw_path);
+
+    let mut content_len = 0usize;
+    let mut auth_header: Option<String> = None;
+    loop {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let kl = k.trim().to_ascii_lowercase();
+            let vt = v.trim();
+            if kl == "content-length" {
+                content_len = vt.parse::<usize>().unwrap_or(0).min(1024 * 1024);
+            } else if kl == "authorization" {
+                auth_header = Some(vt.to_string());
+            }
+        }
+    }
+
+    // Serve static UI HTML & OpenAPI schema cleanly
+    if method == "GET" && (path == "/" || path == "/index.html") {
+        return write_response(&mut stream, "200 OK", "text/html; charset=utf-8", DASHBOARD_HTML.as_bytes());
+    }
+    if method == "GET" && path == "/openapi.json" {
+        return write_json(&mut stream, "200 OK", &openapi_3_1_schema(server_url));
+    }
+    if method == "GET" && path == "/health" {
+        return write_json(&mut stream, "200 OK", &json!({"status": "ok", "service": "usulnyuk-dashboard"}));
+    }
+
+    // Enforce Bearer token on all API & MCP routes when configured
+    if let Some(exp) = expected_token {
+        if !token_matches(auth_header.as_deref(), exp) {
+            return write_json(
+                &mut stream,
+                "401 Unauthorized",
+                &json!({"error": "Valid Authorization: Bearer <token> required"}),
+            );
+        }
+    }
+
+    let mut body = vec![0u8; content_len];
+    if content_len > 0 {
+        reader.read_exact(&mut body)?;
+    }
+    let body_json: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+
+    match (method, path) {
+        ("POST", "/mcp") => {
+            let s = String::from_utf8_lossy(&body);
+            match handle_jsonrpc_line_with_privacy(&s, mcp_scope, scrubber) {
+                Some(resp) => write_json(&mut stream, "200 OK", &resp),
+                None => write_json(&mut stream, "202 Accepted", &json!({"status": "accepted"})),
+            }
+        }
+        ("GET", "/api/v1/status") => {
+            let mut gov = WorkloadGovernor::new();
+            let payload = json!({
+                "governor": gov.assess(),
+                "hardware": HardwareProfile::detect(),
+                "os_priority": apply_low_interference_priority(10),
+                "memory_guard": audit_memory_security(),
+                "self_protect": harden_process_memory(false).ok(),
+                "privacy": audit_anonymity_posture(privacy),
+                "disk_health": check_disk_health()
+            });
+            write_json(&mut stream, "200 OK", &scrubber.scrub_json(payload))
+        }
+        ("POST", "/api/v1/sbk/scan") => {
+            let p = body_json.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+            let mut gov = WorkloadGovernor::new();
+            let b = gov.assess();
+            let rep = SbkScanner::new().scan_directory(&PathBuf::from(p), b.max_worker_threads);
+            let val = serde_json::to_value(rep).unwrap_or_else(|_| json!({}));
+            write_json(&mut stream, "200 OK", &scrubber.scrub_json(val))
+        }
+        ("POST", "/api/v1/sbk/agent-guard") => {
+            let tool = body_json.get("tool").and_then(|v| v.as_str()).unwrap_or("shell");
+            let action = body_json.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            let verdict = evaluate_agent_action(tool, action);
+            let val = serde_json::to_value(verdict).unwrap_or_else(|_| json!({}));
+            write_json(&mut stream, "200 OK", &scrubber.scrub_json(val))
+        }
+        ("GET", "/api/v1/hwn/cloak-demo") => {
+            let mut vault = CloakedVault::new(
+                [0x33u8; 32],
+                CryptoTier::LightAscon,
+                vec!["trusted-app".into()],
+            );
+            let _ = vault.store_cloaked(
+                "PROD_API_KEY",
+                "sk-live-REAL-ORIGINAL-SECRET",
+                "sk-live-HWN-DECOY-WATERMARKED",
+            );
+            let t = vault.read_for_caller("PROD_API_KEY", "trusted-app").ok();
+            let u = vault.read_for_caller("PROD_API_KEY", "hijacked-ai-agent").ok();
+            write_json(
+                &mut stream,
+                "200 OK",
+                &json!({ "trusted_caller": t, "hijacked_ai_caller": u }),
+            )
+        }
+        ("POST", "/api/v1/hwn/redteam") => {
+            let cat = match body_json.get("category").and_then(|v| v.as_str()).unwrap_or("all") {
+                "mitre" => RedTeamCategory::Mitre,
+                "owasp-ai" => RedTeamCategory::OwaspAi,
+                "resilience" => RedTeamCategory::Resilience,
+                _ => RedTeamCategory::All,
+            };
+            match run_purple_team_drill(cat) {
+                Ok(card) => {
+                    let val = serde_json::to_value(card).unwrap_or_else(|_| json!({}));
+                    write_json(&mut stream, "200 OK", &scrubber.scrub_json(val))
+                }
+                Err(e) => write_json(&mut stream, "500 Internal Server Error", &json!({"error": e.to_string()})),
+            }
+        }
+        ("POST", "/api/v1/privacy/scrub") => {
+            let text = body_json.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let strict = PrivacyScrubber::new(PrivacyMode::StrictAnonymous);
+            write_json(
+                &mut stream,
+                "200 OK",
+                &json!({
+                    "mode": "strict-anonymous",
+                    "scrubbed": strict.scrub_str(text)
+                }),
+            )
+        }
+        _ => write_json(&mut stream, "404 Not Found", &json!({"error": "Not found"})),
+    }
+}
+
+fn write_json(stream: &mut TcpStream, status: &str, body: &Value) -> io::Result<()> {
+    let bytes = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
+    write_response(stream, status, "application/json", &bytes)
+}
+
+fn write_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) -> io::Result<()> {
+    let header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dashboard_serves_html_openapi_and_authenticated_api() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("http://{addr}");
+        let url_srv = url.clone();
+
+        let srv = std::thread::spawn(move || {
+            let sc = PrivacyScrubber::new(PrivacyMode::StrictAnonymous);
+            for _ in 0..3 {
+                if let Ok((s, _)) = listener.accept() {
+                    let _ = handle_dashboard_conn(
+                        s,
+                        Some("dash-secret-token"),
+                        &url_srv,
+                        PrivacyMode::StrictAnonymous,
+                        McpScope::Readonly,
+                        &sc,
+                    );
+                }
+            }
+        });
+
+        // 1. HTML Dashboard
+        let mut c1 = TcpStream::connect(addr).unwrap();
+        c1.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut r1 = String::new();
+        c1.read_to_string(&mut r1).unwrap();
+        assert!(r1.contains("200 OK"));
+        assert!(r1.contains("Usulnyuk"));
+
+        // 2. OpenAPI 3.1 Schema for ChatGPT / Gemini / Agents
+        let mut c2 = TcpStream::connect(addr).unwrap();
+        c2.write_all(b"GET /openapi.json HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut r2 = String::new();
+        c2.read_to_string(&mut r2).unwrap();
+        assert!(r2.contains("\"openapi\":\"3.1.0\""));
+        assert!(r2.contains("runHwnPurpleTeamDrill"));
+
+        // 3. Authenticated API status
+        let mut c3 = TcpStream::connect(addr).unwrap();
+        c3.write_all(
+            b"GET /api/v1/status HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer dash-secret-token\r\n\r\n",
+        )
+        .unwrap();
+        let mut r3 = String::new();
+        c3.read_to_string(&mut r3).unwrap();
+        assert!(r3.contains("200 OK"));
+        assert!(r3.contains("zero_telemetry_enforced"));
+
+        srv.join().unwrap();
+    }
+}

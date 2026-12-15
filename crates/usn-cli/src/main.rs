@@ -20,6 +20,7 @@ use usn_crypto::{
     derive_key_argon2id, open_symmetric, seal_symmetric, ArchivalSlhKeypair, CryptoTier,
     HybridKemKeypair, HybridSigningKeypair, HybridVerifyKey,
 };
+use usn_dashboard::{serve_dashboard, DashboardConfig};
 use usn_db::UsnDatabase;
 use usn_governor::WorkloadGovernor;
 use usn_guard::{
@@ -160,6 +161,21 @@ enum Commands {
     Mcp {
         #[command(subcommand)]
         cmd: McpCmd,
+    },
+    /// Embedded Ultra-Light Web Dashboard + OpenAPI 3.1 + MCP Server (Claude · Gemini · ChatGPT · Hermes)
+    #[command(visible_alias = "ui")]
+    Dashboard {
+        #[arg(long, default_value = "127.0.0.1:8788")]
+        bind: String,
+        /// Optional Bearer token (or set `USN_MCP_TOKEN`; required if --allow-non-loopback)
+        #[arg(long)]
+        token: Option<String>,
+        #[arg(long, value_enum, default_value_t = PrivacyArg::Pseudonymous)]
+        privacy: PrivacyArg,
+        #[arg(long, value_enum, default_value_t = ScopeArg::Readonly)]
+        scope: ScopeArg,
+        #[arg(long)]
+        allow_non_loopback: bool,
     },
     /// Run full End-to-End Security, PQC, Bad-Sector Self-Heal, AI-Attack & Workload Benchmark Suite
     Bench,
@@ -1082,6 +1098,29 @@ fn main() -> Result<()> {
                 serve_http_hardened(&bind, &resolved_token, s, privacy.into(), allow_non_loopback)?;
             }
         },
+        Commands::Dashboard {
+            bind,
+            token,
+            privacy,
+            scope,
+            allow_non_loopback,
+        } => {
+            let resolved_token = token
+                .or_else(|| std::env::var("USN_MCP_TOKEN").ok())
+                .filter(|t| !t.trim().is_empty());
+            let s = match scope {
+                ScopeArg::Readonly => McpScope::Readonly,
+                ScopeArg::Operator => McpScope::Operator,
+                ScopeArg::Recovery => McpScope::Recovery,
+            };
+            serve_dashboard(DashboardConfig {
+                bind_addr: bind,
+                bearer_token: resolved_token,
+                privacy: privacy.into(),
+                mcp_scope: s,
+                allow_non_loopback,
+            })?;
+        }
         Commands::Bench => run_full_bench()?,
     }
     Ok(())

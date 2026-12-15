@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "usulnyuk-audit": {
+      "command": "usn",
+      "args": ["mcp", "serve", "--scope", "readonly", "--privacy", "strict"]
+    },
+    "usulnyuk-operator": {
+      "command": "usn",
+      "args": ["mcp", "serve", "--scope", "operator", "--privacy", "pseudonymous"]
+    }
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Usulnyuk (usn) Security Actions for ChatGPT Custom GPTs & OpenAI Agents",
+    "version": "0.1.0",
+    "description": "Connect ChatGPT Custom GPT Actions or OpenAI Agents SDK to a private Usulnyuk instance (`usn dashboard --privacy strict`). Always expose over HTTPS + Bearer token (Cloudflare Tunnel / Tailscale Funnel / mTLS reverse proxy)."
+  },
+  "servers": [
+    {
+      "url": "https://usulnyuk.your-private-domain.example"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "security": [{ "BearerAuth": [] }],
+  "paths": {
+    "/api/v1/status": {
+      "get": {
+        "operationId": "getUsulnyukStatus",
+        "summary": "Inspect host security status, Zero-Interference Governor, hardware ISA, mlock & disk health",
+        "responses": { "200": { "description": "Anonymized host status JSON" } }
+      }
+    },
+    "/api/v1/sbk/scan": {
+      "post": {
+        "operationId": "runSbkScan",
+        "summary": "Scan a directory for malware, YARA rules, webshells & PyTorch Pickle/ZIP model backdoors",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "path": { "type": "string" } },
+                "required": ["path"]
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Anonymized scan report" } }
+      }
+    },
+    "/api/v1/sbk/agent-guard": {
+      "post": {
+        "operationId": "evaluateAgentAction",
+        "summary": "Check whether a proposed AI agent command/path risks secret exfiltration or destructive execution",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tool": { "type": "string" },
+                  "action": { "type": "string" }
+                },
+                "required": ["tool", "action"]
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Agent firewall verdict" } }
+      }
+    },
+    "/api/v1/hwn/redteam": {
+      "post": {
+        "operationId": "runHwnPurpleTeamDrill",
+        "summary": "Run HWN sandboxed MITRE ATT&CK + OWASP Agentic AI 12-scenario Purple-Team drill",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "enum": ["all", "mitre", "owasp-ai", "resilience"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Purple-Team scorecard" } }
+      }
+    }
+  }
+}

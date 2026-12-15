@@ -30,4 +30,19 @@ usn backup create --source ./important --vault ./worm_vault --label daily
 # Hardened Remote MCP Server for Hermes Agent
 export USN_MCP_TOKEN="YourStrongFleetToken"
 usn mcp serve-http --bind 127.0.0.1:8787 --scope operator --privacy pseudonymous
+
+# Embedded Ultra-Light Web Dashboard + OpenAPI 3.1 + MCP (Zero Node/React!)
+usn dashboard --bind 127.0.0.1:8788 --privacy strict
+# -> UI: http://127.0.0.1:8788/  |  OpenAPI 3.1: http://127.0.0.1:8788/openapi.json  |  MCP: POST /mcp
 ```
+
+## Universal AI Platform Integrations (`integrations/`)
+
+Usulnyuk is **CLI-first**, and plugs directly into every major AI platform with **built-in PII anonymization (`--privacy strict`)** and **least-privilege scoping (`--scope readonly` by default)**:
+
+- **Claude Desktop & Claude Code (MCP)**: `integrations/claude/claude_desktop_config.json` (or `claude mcp add usulnyuk -- usn mcp serve --scope readonly --privacy strict`)
+- **Gemini CLI & Antigravity (MCP / Extension)**: `integrations/gemini/gemini-extension.json`
+- **ChatGPT Custom GPT Actions & OpenAI Agents (OpenAPI 3.1)**: `integrations/chatgpt/openapi_actions.json` (or live `GET /openapi.json` from `usn dashboard`)
+- **Hermes Agent (Local stdio & Multi-Server HTTP Fleet)**: `config/hermes_mcp.yaml`
+- **Cursor / Windsurf / Generic MCP & Agent Skills**: `integrations/mcp/mcp.json` & `integrations/skill/SKILL.md`
+

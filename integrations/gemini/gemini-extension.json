@@ -1,0 +1,11 @@
+{
+  "name": "usulnyuk-security",
+  "version": "0.1.0",
+  "description": "Usulnyuk (usn) — Ultra-light SBK (Saebyeok) + HWN (Hwanghon) antivirus, AI model scanner, zero-day ransomware shield & built-in MITRE/OWASP red-team extension for Gemini CLI & Antigravity.",
+  "mcpServers": {
+    "usulnyuk": {
+      "command": "usn",
+      "args": ["mcp", "serve", "--scope", "readonly", "--privacy", "strict"]
+    }
+  }
+}

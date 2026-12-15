@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "usulnyuk-local": {
+      "command": "usn",
+      "args": ["mcp", "serve", "--scope", "readonly", "--privacy", "strict"]
+    },
+    "usulnyuk-remote-http": {
+      "url": "http://127.0.0.1:8787/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_USN_MCP_TOKEN"
+      }
+    }
+  }
+}

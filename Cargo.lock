@@ -1449,6 +1449,7 @@ dependencies = [
  "serde_json",
  "usn-backup",
  "usn-crypto",
+ "usn-dashboard",
  "usn-db",
  "usn-governor",
  "usn-guard",
@@ -1484,6 +1485,25 @@ dependencies = [
  "thiserror",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "usn-dashboard"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "usn-crypto",
+ "usn-governor",
+ "usn-hwn",
+ "usn-lowlevel",
+ "usn-mcp",
+ "usn-privacy",
+ "usn-sbk",
+ "usn-selfprotect",
+ "usn-storage",
+ "usn-vuln",
 ]
 
 [[package]]

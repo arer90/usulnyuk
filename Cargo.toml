@@ -15,6 +15,7 @@ members = [
     "crates/usn-hwn",
     "crates/usn-guard",
     "crates/usn-mcp",
+    "crates/usn-dashboard",
     "crates/usn-mobile",
     "crates/usn-cli",
 ]
@@ -74,6 +75,7 @@ usn-sbk = { path = "crates/usn-sbk" }
 usn-hwn = { path = "crates/usn-hwn" }
 usn-guard = { path = "crates/usn-guard" }
 usn-mcp = { path = "crates/usn-mcp" }
+usn-dashboard = { path = "crates/usn-dashboard" }
 
 [profile.release]
 opt-level = "z"
