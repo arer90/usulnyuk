@@ -174,7 +174,7 @@ pub fn apply_low_interference_priority(nice_level: i32) -> PriorityTuningResult 
     let mut cpu_nice_applied = false;
     #[allow(unused_mut)]
     let mut disk_io_throttle_applied = false;
-    let mut notes = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
 
     #[cfg(unix)]
     unsafe {
