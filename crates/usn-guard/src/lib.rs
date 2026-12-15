@@ -26,6 +26,7 @@ use usn_sbk::{audit_running_processes, SbkScanner};
 use usn_selfprotect::{harden_process_memory, verify_and_self_heal_from_anchor};
 
 pub mod linux_fanotify;
+pub mod webhook;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -49,6 +50,9 @@ pub struct GuardConfig {
     /// Optional embedded SQLite DB path for automatic incident persistence (queryable by Hermes MCP).
     #[serde(default)]
     pub db_path: Option<PathBuf>,
+    /// Opt-in emergency alert webhook (default `None` -> strict zero-telemetry).
+    #[serde(default)]
+    pub alert_webhook: Option<webhook::WebhookConfig>,
     pub deny_debugger_attach: bool,
     /// Optional finite duration (None = run indefinitely as a server daemon).
     pub duration: Option<Duration>,
@@ -93,6 +97,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
                 record_incident(
                     &cfg.incident_log,
                     db_conn.as_ref(),
+                    cfg.alert_webhook.as_ref(),
                     &mut incidents,
                     GuardIncident {
                         timestamp: Utc::now(),
@@ -136,6 +141,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
                             record_incident(
                                 &cfg.incident_log,
                                 db_conn.as_ref(),
+                                cfg.alert_webhook.as_ref(),
                                 &mut incidents,
                                 GuardIncident {
                                     timestamp: a.detected_at,
@@ -192,6 +198,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
                         record_incident(
                             &cfg.incident_log,
                             db_conn.as_ref(),
+                            cfg.alert_webhook.as_ref(),
                             &mut incidents,
                             GuardIncident {
                                 timestamp: Utc::now(),
@@ -213,6 +220,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
                         record_incident(
                             &cfg.incident_log,
                             db_conn.as_ref(),
+                            cfg.alert_webhook.as_ref(),
                             &mut incidents,
                             GuardIncident {
                                 timestamp: a.detected_at,
@@ -232,6 +240,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
                 record_incident(
                     &cfg.incident_log,
                     db_conn.as_ref(),
+                    cfg.alert_webhook.as_ref(),
                     &mut incidents,
                     GuardIncident {
                         timestamp: Utc::now(),
@@ -283,6 +292,7 @@ fn handle_fs_event(
         record_incident(
             &cfg.incident_log,
             db,
+            cfg.alert_webhook.as_ref(),
             incidents,
             GuardIncident {
                 timestamp: Utc::now(),
@@ -308,6 +318,7 @@ fn handle_fs_event(
                 record_incident(
                     &cfg.incident_log,
                     db,
+                    cfg.alert_webhook.as_ref(),
                     incidents,
                     GuardIncident {
                         timestamp: Utc::now(),
@@ -332,6 +343,7 @@ fn handle_fs_event(
         record_incident(
             &cfg.incident_log,
             db,
+            cfg.alert_webhook.as_ref(),
             incidents,
             GuardIncident {
                 timestamp: Utc::now(),
@@ -348,6 +360,7 @@ fn handle_fs_event(
 fn record_incident(
     log_path: &Option<PathBuf>,
     db: Option<&UsnDatabase>,
+    alert_webhook: Option<&webhook::WebhookConfig>,
     incidents: &mut Vec<GuardIncident>,
     inc: GuardIncident,
 ) {
@@ -375,6 +388,15 @@ fn record_incident(
             &inc.target,
             &inc.detail,
         );
+    }
+    if let Some(wh) = alert_webhook {
+        if wh.should_dispatch(&inc.severity) {
+            let wh_clone = wh.clone();
+            let inc_clone = inc.clone();
+            std::thread::spawn(move || {
+                let _ = webhook::send_webhook_alert(&wh_clone, &inc_clone);
+            });
+        }
     }
     incidents.push(inc);
 }
@@ -412,6 +434,7 @@ mod tests {
             self_target_file: Some(defender_sim.clone()),
             incident_log: Some(log_file.clone()),
             db_path: Some(db_file.clone()),
+            alert_webhook: None,
             deny_debugger_attach: false,
             duration: Some(Duration::from_millis(1600)),
         };

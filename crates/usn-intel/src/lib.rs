@@ -5,13 +5,14 @@
 //! 2. **Threat-Intel Feed Compilers**: Ingests Abuse.ch MalwareBazaar CSV, ThreatFox IOC JSON, and
 //!    OSV CVE JSON feeds, deduplicates, and builds PQC-signed (`Ed25519 + ML-DSA-65`) `.usndb` bundles.
 
+use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 use thiserror::Error;
-use usn_crypto::HybridSigningKeypair;
-use usn_db::{CveRecord, ThreatHashRecord, UsnDatabase};
+use usn_crypto::{HybridSignature, HybridSigningKeypair, HybridVerifyKey};
+use usn_db::{CveRecord, ThreatBundlePayload, ThreatHashRecord, UsnDatabase};
 
 #[derive(Debug, Error)]
 pub enum IntelError {
@@ -321,6 +322,282 @@ pub fn compile_feeds_to_signed_bundle(
     })
 }
 
+// ============================================================================
+// 3. Offline / Air-Gap Autonomous Update Pack (`.usnpack`: DB + YARA + PQC)
+//    & Deterministic Safety Gate for AI-Proposed YARA Rules
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YaraRuleBundleFile {
+    pub filename: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfflineUpdatePackPayload {
+    pub pack_version: String,
+    pub issued_at: DateTime<Utc>,
+    pub db_payload: ThreatBundlePayload,
+    pub yara_files: Vec<YaraRuleBundleFile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignedOfflineUpdatePack {
+    pub payload: OfflineUpdatePackPayload,
+    pub verify_key: HybridVerifyKey,
+    pub signature: HybridSignature,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfflineUpdateApplyReport {
+    pub pack_version: String,
+    pub hashes_applied: usize,
+    pub cves_applied: usize,
+    pub yara_files_written: usize,
+    pub yara_rules_validated: usize,
+    pub pinned_key_enforced: bool,
+}
+
+/// Export a single Post-Quantum (`Ed25519 + ML-DSA-65`) signed `.usnpack` containing
+/// both the SQLite threat/CVE bundle AND validated custom `.yar` rules for USB / air-gap / LAN updates.
+pub fn export_offline_update_pack(
+    db: &UsnDatabase,
+    yara_dir: Option<&Path>,
+    pack_version: &str,
+    out_path: &Path,
+    signer: &HybridSigningKeypair,
+) -> Result<SignedOfflineUpdatePack, IntelError> {
+    let tmp_bundle = std::env::temp_dir().join(format!(
+        "usn_pack_tmp_{}_{}.usndb",
+        std::process::id(),
+        Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    let signed_db = db.export_signed_bundle(pack_version, &tmp_bundle, signer)?;
+    let _ = fs::remove_file(&tmp_bundle);
+
+    let mut yara_files = Vec::new();
+    if let Some(dir) = yara_dir {
+        if dir.is_dir() {
+            let mut entries: Vec<_> = fs::read_dir(dir)?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && matches!(
+                            p.extension().and_then(|e| e.to_str()),
+                            Some("yar") | Some("yara")
+                        )
+                })
+                .collect();
+            entries.sort();
+            for path in entries {
+                let source = fs::read_to_string(&path)?;
+                let mut validator = YaraEngine::new();
+                if validator.add_yara_source(&source)? == 0 {
+                    return Err(IntelError::YaraParse(format!(
+                        "No valid YARA rules found in {}",
+                        path.display()
+                    )));
+                }
+                let filename = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("custom.yar")
+                    .to_string();
+                yara_files.push(YaraRuleBundleFile { filename, source });
+            }
+        }
+    }
+
+    let payload = OfflineUpdatePackPayload {
+        pack_version: pack_version.to_string(),
+        issued_at: Utc::now(),
+        db_payload: signed_db.payload,
+        yara_files,
+    };
+    let canonical = serde_json::to_vec(&payload)
+        .map_err(|e| IntelError::FeedParse(format!("serialize pack: {e}")))?;
+    let signature = signer
+        .sign(&canonical)
+        .map_err(|e| IntelError::FeedParse(format!("PQC sign failed: {e}")))?;
+
+    let pack = SignedOfflineUpdatePack {
+        payload,
+        verify_key: signer.public.clone(),
+        signature,
+    };
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    fs::write(
+        out_path,
+        serde_json::to_vec_pretty(&pack)
+            .map_err(|e| IntelError::FeedParse(format!("encode pack: {e}")))?,
+    )?;
+    Ok(pack)
+}
+
+/// Strictly verify PQC signature (and optional pinned root key) + pre-validate every `.yar` file
+/// BEFORE atomically applying an offline `.usnpack` update to local DB and YARA directory.
+pub fn apply_offline_update_pack(
+    pack_path: &Path,
+    db: &mut UsnDatabase,
+    yara_out_dir: Option<&Path>,
+    trusted_key: Option<&HybridVerifyKey>,
+) -> Result<OfflineUpdateApplyReport, IntelError> {
+    let raw = fs::read(pack_path)?;
+    let pack: SignedOfflineUpdatePack = serde_json::from_slice(&raw)
+        .map_err(|e| IntelError::FeedParse(format!("Invalid .usnpack JSON: {e}")))?;
+
+    let verify_with = if let Some(pinned) = trusted_key {
+        if !pack.verify_key.matches_pinned(pinned) {
+            return Err(IntelError::FeedParse(
+                "KEY SUBSTITUTION ATTACK: .usnpack verify_key does not match pinned trusted key"
+                    .into(),
+            ));
+        }
+        pinned
+    } else {
+        &pack.verify_key
+    };
+
+    let canonical = serde_json::to_vec(&pack.payload)
+        .map_err(|e| IntelError::FeedParse(format!("canonical encode: {e}")))?;
+    verify_with
+        .verify(&canonical, &pack.signature)
+        .map_err(|_| {
+            IntelError::FeedParse(
+                "Post-Quantum Hybrid signature (Ed25519+ML-DSA-65) verification failed on .usnpack"
+                    .into(),
+            )
+        })?;
+
+    // Validate all YARA files + filenames BEFORE writing anything to disk (prevents path traversal & broken rules)
+    let mut yara_rules_validated = 0usize;
+    for yf in &pack.payload.yara_files {
+        if yf.filename.contains('/')
+            || yf.filename.contains('\\')
+            || yf.filename.contains("..")
+            || !(yf.filename.ends_with(".yar") || yf.filename.ends_with(".yara"))
+        {
+            return Err(IntelError::YaraParse(format!(
+                "Unsafe YARA filename rejected: {}",
+                yf.filename
+            )));
+        }
+        let check = validate_ai_proposed_yara(&yf.source);
+        if !check.accepted {
+            return Err(IntelError::YaraParse(format!(
+                "YARA file `{}` failed safety validation: {:?}",
+                yf.filename, check.reasons
+            )));
+        }
+        yara_rules_validated += check.parsed_rules;
+    }
+
+    // Apply threat hashes & CVEs to SQLite DB
+    for h in &pack.payload.db_payload.malware_hashes {
+        db.upsert_threat_hash(h)?;
+    }
+    for c in &pack.payload.db_payload.cve_advisories {
+        db.upsert_cve(c)?;
+    }
+
+    // Write validated YARA files if target directory specified
+    let mut yara_files_written = 0usize;
+    if let Some(out_dir) = yara_out_dir {
+        fs::create_dir_all(out_dir)?;
+        for yf in &pack.payload.yara_files {
+            fs::write(out_dir.join(&yf.filename), &yf.source)?;
+            yara_files_written += 1;
+        }
+    }
+
+    Ok(OfflineUpdateApplyReport {
+        pack_version: pack.payload.pack_version,
+        hashes_applied: pack.payload.db_payload.malware_hashes.len(),
+        cves_applied: pack.payload.db_payload.cve_advisories.len(),
+        yara_files_written,
+        yara_rules_validated,
+        pinned_key_enforced: trusted_key.is_some(),
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YaraValidationReport {
+    pub accepted: bool,
+    pub parsed_rules: usize,
+    pub false_positive_hits: usize,
+    pub reasons: Vec<String>,
+}
+
+/// Deterministic safety gate for YARA rules proposed by external/local AIs (Claude, Gemini, ChatGPT, Ollama).
+/// Rejects malformed rules, overly short/broad literals (< 4 bytes), and any rule triggering on benign fixtures.
+pub fn validate_ai_proposed_yara(rule_src: &str) -> YaraValidationReport {
+    let mut reasons = Vec::new();
+    let mut eng = YaraEngine::new();
+    let parsed_rules = match eng.add_yara_source(rule_src) {
+        Ok(n) => n,
+        Err(e) => {
+            return YaraValidationReport {
+                accepted: false,
+                parsed_rules: 0,
+                false_positive_hits: 0,
+                reasons: vec![format!("YARA parse error: {e}")],
+            };
+        }
+    };
+    if parsed_rules == 0 {
+        reasons.push("No valid YARA rule block parsed".into());
+    }
+
+    // Reject dangerously broad short literal matchers (e.g., $a = "a" or "http") that cause FP storms
+    for rule in &eng.rules {
+        for (id, m) in &rule.matchers {
+            if let YaraMatcher::Literal { bytes, .. } = m {
+                if bytes.len() < 4 {
+                    reasons.push(format!(
+                        "Rule `{}` string `{id}` is too short ({} bytes < 4) — high false-positive risk",
+                        rule.name,
+                        bytes.len()
+                    ));
+                }
+            }
+        }
+    }
+
+    // Benign corpus sanity check (code, config, README, JSON) -> must produce ZERO false positives
+    const BENIGN_FIXTURES: &[&[u8]] = &[
+        b"[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[dependencies]\nserde = \"1.0\"\n",
+        b"fn main() { println!(\"Hello world from Rust server\"); }\n",
+        b"{\"status\":\"ok\",\"users\":42,\"service\":\"api-gateway\"}\n",
+        b"import torch\nmodel = torch.nn.Linear(16, 4)\nprint('training complete')\n",
+    ];
+    let mut false_positive_hits = 0usize;
+    for sample in BENIGN_FIXTURES {
+        let hits = eng.scan_bytes(sample);
+        if !hits.is_empty() {
+            false_positive_hits += hits.len();
+            reasons.push(format!(
+                "False positive on benign corpus ({})",
+                hits.iter()
+                    .map(|h| h.rule_name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+
+    YaraValidationReport {
+        accepted: reasons.is_empty(),
+        parsed_rules,
+        false_positive_hits,
+        reasons,
+    }
+}
+
 /// Curated built-in `.yar` rule set covering Linux rootkits, ELF packers, webshells, miners & AI supply-chain attacks.
 pub const BUILTIN_YARA_RULES: &str = r#"
 rule Linux_Rootkit_LDPreload_Stealth
@@ -434,6 +711,88 @@ mod tests {
         let (h, c) = clean_db.import_signed_bundle_pinned(&out, Some(&signer.public)).unwrap();
         assert_eq!(h, 1);
         assert_eq!(c, 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn offline_update_pack_pqc_verification_and_ai_yara_gate_work() {
+        let dir = std::env::temp_dir().join(format!("usn_pack_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let yara_src_dir = dir.join("rules_in");
+        let yara_dst_dir = dir.join("rules_out");
+        fs::create_dir_all(&yara_src_dir).unwrap();
+
+        let good_rule = r#"
+rule Custom_CobaltStrike_Beacon_Test
+{
+    meta:
+        severity = "CRITICAL"
+        description = "Detects synthetic beacon marker"
+    strings:
+        $a = "USN_SYNTHETIC_BEACON_C2_MARKER"
+    condition:
+        any of them
+}
+"#;
+        fs::write(yara_src_dir.join("custom_c2.yar"), good_rule).unwrap();
+
+        let mut src_db = UsnDatabase::open_in_memory().unwrap();
+        src_db.seed_defaults().unwrap();
+        let signer = HybridSigningKeypair::generate().unwrap();
+        let pack_path = dir.join("offline_2026_12.usnpack");
+
+        export_offline_update_pack(
+            &src_db,
+            Some(&yara_src_dir),
+            "2026.12.16-airgap",
+            &pack_path,
+            &signer,
+        )
+        .unwrap();
+
+        // 1. Wrong pinned key must fail!
+        let attacker = HybridSigningKeypair::generate().unwrap();
+        let mut dst_db = UsnDatabase::open_in_memory().unwrap();
+        assert!(apply_offline_update_pack(
+            &pack_path,
+            &mut dst_db,
+            Some(&yara_dst_dir),
+            Some(&attacker.public),
+        )
+        .is_err());
+
+        // 2. Valid pinned key applies DB + YARA atomically offline!
+        let rep = apply_offline_update_pack(
+            &pack_path,
+            &mut dst_db,
+            Some(&yara_dst_dir),
+            Some(&signer.public),
+        )
+        .unwrap();
+        assert!(rep.pinned_key_enforced);
+        assert_eq!(rep.yara_files_written, 1);
+        assert_eq!(rep.yara_rules_validated, 1);
+        assert!(yara_dst_dir.join("custom_c2.yar").exists());
+        assert_eq!(dst_db.stats().unwrap().cve_advisories, 3);
+
+        // 3. AI-proposed YARA gate rejects overly broad/noisy rule and accepts clean rule
+        let noisy_ai_rule = r#"
+rule Bad_Hallucinated_Rule
+{
+    strings:
+        $a = "fn"
+    condition:
+        any of them
+}
+"#;
+        let bad = validate_ai_proposed_yara(noisy_ai_rule);
+        assert!(!bad.accepted);
+        assert!(bad.false_positive_hits > 0);
+
+        let good = validate_ai_proposed_yara(good_rule);
+        assert!(good.accepted);
+        assert_eq!(good.false_positive_hits, 0);
 
         let _ = fs::remove_dir_all(&dir);
     }

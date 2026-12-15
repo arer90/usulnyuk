@@ -6,9 +6,12 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 usn-crypto.workspace = true
+usn-db.workspace = true
+usn-intel.workspace = true
 usn-lowlevel.workspace = true
 usn-privacy.workspace = true
 usn-governor.workspace = true

@@ -1,6 +1,6 @@
 # Usulnyuk (`usn`) — 어슬녘
 
-Ultra-light (**3.0 MB** single binary, **~11–14 MB RAM**, **0.0% idle CPU**), server-first multidisciplinary Rust security platform with **14 modular crates** and **zero external runtime or database servers**.
+Ultra-light (**~3.2 MB** single binary, **~11–14 MB RAM**, **0.0% idle CPU**), server-first multidisciplinary Rust security platform with **17 modular crates**, **100% offline/air-gap autonomy**, and **zero external runtime or database servers**.
 
 ## Core Architecture
 
@@ -31,9 +31,26 @@ usn backup create --source ./important --vault ./worm_vault --label daily
 export USN_MCP_TOKEN="YourStrongFleetToken"
 usn mcp serve-http --bind 127.0.0.1:8787 --scope operator --privacy pseudonymous
 
-# Embedded Ultra-Light Web Dashboard + OpenAPI 3.1 + MCP (Zero Node/React!)
-usn dashboard --bind 127.0.0.1:8788 --privacy strict
-# -> UI: http://127.0.0.1:8788/  |  OpenAPI 3.1: http://127.0.0.1:8788/openapi.json  |  MCP: POST /mcp
+# Embedded Ultra-Light Web Dashboard + Live SSE + OpenAPI 3.1 + MCP (Zero Node/React!)
+usn dashboard --bind 127.0.0.1:8788 --db ./usulnyuk.db --privacy strict
+# -> UI: http://127.0.0.1:8788/  |  SSE: /api/v1/events/stream  |  OpenAPI 3.1: /openapi.json  |  MCP: POST /mcp
+
+# Headless SSH Server Terminal Monitor (htop-style ANSI TUI, zero external UI crates)
+usn top --db ./usulnyuk.db --privacy strict
+
+# One-Click Safe AI Client Auto-Integrator (merges MCP + installs SKILL.md with automatic .bak backups)
+usn setup-ai --target all --scope readonly --privacy strict --dry-run
+usn setup-ai --target all --scope readonly --privacy strict
+
+# Offline / Air-Gap Autonomous Updates (PQC-signed `.usnpack` = DB + YARA) & AI Rule Safety Gate
+usn intel export-pack --db ./usulnyuk.db --yara-dir ./rules --out ./offline_2026.usnpack
+usn intel apply-pack --pack ./offline_2026.usnpack --db ./usulnyuk.db --yara-out-dir ./rules --pinned-key ./root.pub.json
+usn intel verify-rule ./ai_proposed.yar       # Rejects malformed or false-positive-prone AI YARA rules
+usn intel triage-packet --db ./usulnyuk.db    # Anonymized Multi-AI Collaborative Triage Packet
+
+# Opt-In Anonymized Emergency Alert Webhook (Default OFF = 100% Zero-Telemetry)
+usn alert test --url https://ntfy.sh/your-private-topic --privacy strict
+usn guard --watch /var/www --db ./usulnyuk.db --alert-webhook https://ntfy.sh/your-private-topic
 ```
 
 ## Universal AI Platform Integrations (`integrations/`)

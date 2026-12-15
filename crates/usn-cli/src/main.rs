@@ -11,6 +11,7 @@
 //! - `usn bench`: End-to-End Multidisciplinary Security & Performance Proof Suite
 
 use anyhow::Result;
+use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::fs;
 use std::path::PathBuf;
@@ -20,13 +21,22 @@ use usn_crypto::{
     derive_key_argon2id, open_symmetric, seal_symmetric, ArchivalSlhKeypair, CryptoTier,
     HybridKemKeypair, HybridSigningKeypair, HybridVerifyKey,
 };
-use usn_dashboard::{serve_dashboard, DashboardConfig};
+use usn_dashboard::{build_multi_ai_triage_packet, serve_dashboard, DashboardConfig};
 use usn_db::UsnDatabase;
 use usn_governor::WorkloadGovernor;
 use usn_guard::{
-    linux_fanotify::probe_fanotify_capability, run_guard, GuardConfig, GuardMode,
+    linux_fanotify::probe_fanotify_capability,
+    run_guard,
+    webhook::{send_webhook_alert, WebhookConfig, WebhookFormat},
+    GuardConfig, GuardIncident, GuardMode,
 };
-use usn_intel::compile_feeds_to_signed_bundle;
+use usn_intel::{
+    apply_offline_update_pack, compile_feeds_to_signed_bundle, export_offline_update_pack,
+    validate_ai_proposed_yara,
+};
+
+mod setup_ai;
+mod tui;
 use usn_hwn::{
     deploy_traps, freeze_process, generate_anti_ai_decoy_surface,
     redteam::{catalog as redteam_catalog, run_purple_team_drill, RedTeamCategory},
@@ -153,16 +163,62 @@ enum Commands {
         /// Optional embedded SQLite DB path for persistent incident storage (queryable via MCP)
         #[arg(long)]
         db: Option<PathBuf>,
+        /// Optional opt-in emergency alert webhook URL (default OFF / zero-telemetry; auto-scrubs PII)
+        #[arg(long)]
+        alert_webhook: Option<String>,
+        #[arg(long, value_enum, default_value_t = WebhookFormatArg::Auto)]
+        alert_format: WebhookFormatArg,
+        #[arg(long, default_value = "CRITICAL")]
+        alert_min_severity: String,
+        #[arg(long, value_enum, default_value_t = PrivacyArg::Strict)]
+        alert_privacy: PrivacyArg,
         /// Optional run duration in seconds (omit for continuous daemon)
         #[arg(long)]
         duration_secs: Option<u64>,
+    },
+    /// Ultra-Light Terminal Live Monitor TUI (`htop`-style for headless SSH servers)
+    Top {
+        /// Refresh interval in seconds
+        #[arg(long, default_value_t = 2)]
+        interval: u64,
+        /// Render one snapshot frame and exit (great for SSH scripts & CI)
+        #[arg(long)]
+        once: bool,
+        /// Optional embedded SQLite DB path to display live guard incidents & DB stats
+        #[arg(long)]
+        db: Option<PathBuf>,
+        /// Optional NDJSON incident log path
+        #[arg(long)]
+        incident_log: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = PrivacyArg::Strict)]
+        privacy: PrivacyArg,
+    },
+    /// One-Click Safe AI Client Auto-Integrator (Claude Desktop/Code · Gemini · Antigravity · Cursor · Hermes · SKILL.md)
+    SetupAi {
+        #[arg(long, value_enum, default_value_t = AiTargetArg::All)]
+        target: AiTargetArg,
+        #[arg(long, value_enum, default_value_t = ScopeArg::Readonly)]
+        scope: ScopeArg,
+        #[arg(long, value_enum, default_value_t = PrivacyArg::Strict)]
+        privacy: PrivacyArg,
+        /// Preview every config change without modifying disk
+        #[arg(long)]
+        dry_run: bool,
+        /// Executable path/name recorded in MCP config (default: "usn")
+        #[arg(long, default_value = "usn")]
+        usn_bin: String,
+    },
+    /// Opt-in Anonymized Emergency Alert Webhook Tools (Slack · Discord · ntfy · Generic JSON)
+    Alert {
+        #[command(subcommand)]
+        cmd: AlertCmd,
     },
     /// Built-in Rust MCP Server for Hermes Agent & AI Orchestration
     Mcp {
         #[command(subcommand)]
         cmd: McpCmd,
     },
-    /// Embedded Ultra-Light Web Dashboard + OpenAPI 3.1 + MCP Server (Claude · Gemini · ChatGPT · Hermes)
+    /// Embedded Ultra-Light Web Dashboard + Live SSE + OpenAPI 3.1 + MCP Server (Claude · Gemini · ChatGPT · Hermes)
     #[command(visible_alias = "ui")]
     Dashboard {
         #[arg(long, default_value = "127.0.0.1:8788")]
@@ -176,6 +232,12 @@ enum Commands {
         scope: ScopeArg,
         #[arg(long)]
         allow_non_loopback: bool,
+        /// Optional embedded SQLite DB path to stream live incidents over SSE
+        #[arg(long)]
+        db: Option<PathBuf>,
+        /// Optional NDJSON incident log path to stream live incidents over SSE
+        #[arg(long)]
+        incident_log: Option<PathBuf>,
     },
     /// Run full End-to-End Security, PQC, Bad-Sector Self-Heal, AI-Attack & Workload Benchmark Suite
     Bench,
@@ -524,6 +586,69 @@ enum PrivacyCmd {
     },
 }
 
+#[derive(Copy, Clone, ValueEnum)]
+enum WebhookFormatArg {
+    Auto,
+    Slack,
+    Discord,
+    Ntfy,
+    Json,
+}
+
+impl From<WebhookFormatArg> for WebhookFormat {
+    fn from(v: WebhookFormatArg) -> Self {
+        match v {
+            WebhookFormatArg::Auto => WebhookFormat::Auto,
+            WebhookFormatArg::Slack => WebhookFormat::Slack,
+            WebhookFormatArg::Discord => WebhookFormat::Discord,
+            WebhookFormatArg::Ntfy => WebhookFormat::Ntfy,
+            WebhookFormatArg::Json => WebhookFormat::GenericJson,
+        }
+    }
+}
+
+#[derive(Copy, Clone, ValueEnum)]
+enum AiTargetArg {
+    All,
+    ClaudeDesktop,
+    ClaudeCode,
+    Gemini,
+    Antigravity,
+    Cursor,
+    Hermes,
+    Skill,
+}
+
+impl From<AiTargetArg> for setup_ai::AiTarget {
+    fn from(v: AiTargetArg) -> Self {
+        match v {
+            AiTargetArg::All => setup_ai::AiTarget::All,
+            AiTargetArg::ClaudeDesktop => setup_ai::AiTarget::ClaudeDesktop,
+            AiTargetArg::ClaudeCode => setup_ai::AiTarget::ClaudeCode,
+            AiTargetArg::Gemini => setup_ai::AiTarget::Gemini,
+            AiTargetArg::Antigravity => setup_ai::AiTarget::Antigravity,
+            AiTargetArg::Cursor => setup_ai::AiTarget::Cursor,
+            AiTargetArg::Hermes => setup_ai::AiTarget::Hermes,
+            AiTargetArg::Skill => setup_ai::AiTarget::Skill,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum AlertCmd {
+    /// Send a synthetic scrubbed test alert to verify your opt-in Slack/Discord/ntfy/JSON webhook
+    Test {
+        #[arg(long)]
+        url: String,
+        #[arg(long, value_enum, default_value_t = WebhookFormatArg::Auto)]
+        format: WebhookFormatArg,
+        #[arg(long, value_enum, default_value_t = PrivacyArg::Strict)]
+        privacy: PrivacyArg,
+        #[arg(long)]
+        token: Option<String>,
+    },
+}
+
 #[derive(Subcommand)]
 enum IntelCmd {
     /// Compile MalwareBazaar/ThreatFox CSV and/or OSV CVE JSON feeds into a PQC-signed `.usndb` bundle
@@ -542,6 +667,43 @@ enum IntelCmd {
         signing_key: Option<PathBuf>,
         #[arg(long)]
         key_passphrase_file: Option<PathBuf>,
+    },
+    /// Export a single PQC-signed offline `.usnpack` (DB + `.yar` rules) for USB / air-gap / LAN updates
+    ExportPack {
+        #[arg(long, default_value = "./usulnyuk.db")]
+        db: PathBuf,
+        #[arg(long)]
+        yara_dir: Option<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "2026.12-offline")]
+        version: String,
+        #[arg(long)]
+        signing_key: Option<PathBuf>,
+        #[arg(long)]
+        key_passphrase_file: Option<PathBuf>,
+    },
+    /// Verify PQC signature (+ pinned root key + YARA safety gate) and apply an offline `.usnpack` update
+    ApplyPack {
+        #[arg(long)]
+        pack: PathBuf,
+        #[arg(long, default_value = "./usulnyuk.db")]
+        db: PathBuf,
+        #[arg(long)]
+        yara_out_dir: Option<PathBuf>,
+        #[arg(long)]
+        pinned_key: Option<PathBuf>,
+    },
+    /// Deterministic safety gate: verify an AI-proposed `.yar` rule before accepting (syntax + false-positive check)
+    VerifyRule { path: PathBuf },
+    /// Generate an anonymized Multi-AI Collaborative Triage Packet (for Claude, Gemini, ChatGPT, or offline Ollama)
+    TriagePacket {
+        #[arg(long)]
+        db: Option<PathBuf>,
+        #[arg(long)]
+        incident_log: Option<PathBuf>,
+        #[arg(long, value_enum, default_value_t = PrivacyArg::Strict)]
+        privacy: PrivacyArg,
     },
 }
 
@@ -837,6 +999,74 @@ fn main() -> Result<()> {
                 )?;
                 println!("{}", serde_json::to_string_pretty(&summary)?);
             }
+            IntelCmd::ExportPack {
+                db,
+                yara_dir,
+                out,
+                version,
+                signing_key,
+                key_passphrase_file,
+            } => {
+                let database = UsnDatabase::open(&db)?;
+                let signer = load_or_generate_signer(
+                    signing_key.as_deref(),
+                    key_passphrase_file.as_deref(),
+                )?;
+                let pack = export_offline_update_pack(
+                    &database,
+                    yara_dir.as_deref(),
+                    &version,
+                    &out,
+                    &signer,
+                )?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "pack_path": out.display().to_string(),
+                        "pack_version": pack.payload.pack_version,
+                        "hashes": pack.payload.db_payload.malware_hashes.len(),
+                        "cves": pack.payload.db_payload.cve_advisories.len(),
+                        "yara_files": pack.payload.yara_files.len(),
+                        "pqc_signed": true
+                    }))?
+                );
+            }
+            IntelCmd::ApplyPack {
+                pack,
+                db,
+                yara_out_dir,
+                pinned_key,
+            } => {
+                let mut database = UsnDatabase::open(&db)?;
+                let pinned = load_optional_pinned_key(pinned_key.as_deref())?;
+                let rep = apply_offline_update_pack(
+                    &pack,
+                    &mut database,
+                    yara_out_dir.as_deref(),
+                    pinned.as_ref(),
+                )?;
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            }
+            IntelCmd::VerifyRule { path } => {
+                let src = fs::read_to_string(&path)?;
+                let rep = validate_ai_proposed_yara(&src);
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+                if !rep.accepted {
+                    anyhow::bail!("YARA rule failed deterministic safety gate");
+                }
+            }
+            IntelCmd::TriagePacket {
+                db,
+                incident_log,
+                privacy,
+            } => {
+                let pkt = build_multi_ai_triage_packet(
+                    db.as_deref(),
+                    incident_log.as_deref(),
+                    privacy.into(),
+                );
+                println!("{}", serde_json::to_string_pretty(&pkt)?);
+            }
         },
         Commands::SelfProtect { cmd } => match cmd {
             SelfProtectCmd::Status { deny_attach } => {
@@ -1015,6 +1245,10 @@ fn main() -> Result<()> {
             self_target,
             incident_log,
             db,
+            alert_webhook,
+            alert_format,
+            alert_min_severity,
+            alert_privacy,
             duration_secs,
         } => {
             let m = match mode {
@@ -1022,6 +1256,15 @@ fn main() -> Result<()> {
                 GuardModeArg::Freeze => GuardMode::Freeze,
                 GuardModeArg::Enforce => GuardMode::Enforce,
             };
+            let webhook_cfg = alert_webhook.map(|url| WebhookConfig {
+                url,
+                format: alert_format.into(),
+                privacy: alert_privacy.into(),
+                bearer_token: std::env::var("USN_ALERT_TOKEN")
+                    .ok()
+                    .filter(|t| !t.trim().is_empty()),
+                min_severity: alert_min_severity,
+            });
             let summary = run_guard(GuardConfig {
                 watch_dir: watch,
                 mode: m,
@@ -1030,11 +1273,84 @@ fn main() -> Result<()> {
                 self_target_file: self_target,
                 incident_log,
                 db_path: db,
+                alert_webhook: webhook_cfg,
                 deny_debugger_attach: false,
                 duration: duration_secs.map(Duration::from_secs),
             })?;
             println!("{}", serde_json::to_string_pretty(&summary)?);
         }
+        Commands::Top {
+            interval,
+            once,
+            db,
+            incident_log,
+            privacy,
+        } => {
+            tui::run_top(tui::TopConfig {
+                interval_secs: interval,
+                once,
+                db_path: db,
+                incident_log,
+                privacy: privacy.into(),
+            })?;
+        }
+        Commands::SetupAi {
+            target,
+            scope,
+            privacy,
+            dry_run,
+            usn_bin,
+        } => {
+            let scope_str = match scope {
+                ScopeArg::Readonly => "readonly",
+                ScopeArg::Operator => "operator",
+                ScopeArg::Recovery => "recovery",
+            };
+            let priv_str = match privacy {
+                PrivacyArg::Standard => "standard",
+                PrivacyArg::Pseudonymous => "pseudonymous",
+                PrivacyArg::Strict => "strict",
+            };
+            let summary = setup_ai::run_setup_ai(setup_ai::SetupAiOptions {
+                target: target.into(),
+                scope: scope_str.into(),
+                privacy: priv_str.into(),
+                dry_run,
+                usn_bin,
+                home_override: None,
+            })?;
+            println!("{}", serde_json::to_string_pretty(&summary)?);
+        }
+        Commands::Alert { cmd } => match cmd {
+            AlertCmd::Test {
+                url,
+                format,
+                privacy,
+                token,
+            } => {
+                let cfg = WebhookConfig {
+                    url,
+                    format: format.into(),
+                    privacy: privacy.into(),
+                    bearer_token: token.or_else(|| {
+                        std::env::var("USN_ALERT_TOKEN")
+                            .ok()
+                            .filter(|t| !t.trim().is_empty())
+                    }),
+                    min_severity: "CRITICAL".into(),
+                };
+                let sample = GuardIncident {
+                    timestamp: Utc::now(),
+                    engine: "HWN".into(),
+                    severity: "CRITICAL".into(),
+                    code: "USN_WEBHOOK_TEST".into(),
+                    target: "/Users/operator/test_canary.txt".into(),
+                    detail: "Synthetic webhook verification (PII auto-scrubbed before send; sample IP 203.0.113.42)".into(),
+                };
+                let res = send_webhook_alert(&cfg, &sample);
+                println!("{}", serde_json::to_string_pretty(&res)?);
+            }
+        },
         Commands::Governor => {
             let mut gov = WorkloadGovernor::new();
             println!("{}", serde_json::to_string_pretty(&gov.assess())?);
@@ -1104,6 +1420,8 @@ fn main() -> Result<()> {
             privacy,
             scope,
             allow_non_loopback,
+            db,
+            incident_log,
         } => {
             let resolved_token = token
                 .or_else(|| std::env::var("USN_MCP_TOKEN").ok())
@@ -1119,6 +1437,8 @@ fn main() -> Result<()> {
                 privacy: privacy.into(),
                 mcp_scope: s,
                 allow_non_loopback,
+                db_path: db,
+                incident_log,
             })?;
         }
         Commands::Bench => run_full_bench()?,
@@ -1509,6 +1829,7 @@ fn run_full_bench() -> Result<()> {
         self_target_file: None,
         incident_log: None,
         db_path: None,
+        alert_webhook: None,
         deny_debugger_attach: false,
         duration: Some(Duration::from_millis(750)),
     })?;

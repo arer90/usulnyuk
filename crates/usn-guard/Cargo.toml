@@ -13,6 +13,7 @@ notify.workspace = true
 libc.workspace = true
 usn-crypto.workspace = true
 usn-db.workspace = true
+usn-privacy.workspace = true
 usn-lowlevel.workspace = true
 usn-governor.workspace = true
 usn-selfprotect.workspace = true

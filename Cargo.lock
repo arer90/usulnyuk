@@ -1444,8 +1444,10 @@ name = "usn-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
  "hex",
+ "serde",
  "serde_json",
  "usn-backup",
  "usn-crypto",
@@ -1492,11 +1494,14 @@ name = "usn-dashboard"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "serde",
  "serde_json",
  "usn-crypto",
+ "usn-db",
  "usn-governor",
  "usn-hwn",
+ "usn-intel",
  "usn-lowlevel",
  "usn-mcp",
  "usn-privacy",
@@ -1543,6 +1548,7 @@ dependencies = [
  "usn-governor",
  "usn-hwn",
  "usn-lowlevel",
+ "usn-privacy",
  "usn-sbk",
  "usn-selfprotect",
 ]
@@ -1574,6 +1580,7 @@ name = "usn-intel"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "hex",
  "regex",
  "serde",

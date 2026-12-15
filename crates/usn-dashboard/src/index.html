@@ -91,7 +91,20 @@
 
   <section class="card wide">
     <h2>
-      <span>5. HWN Built-in Purple-Team Drill (MITRE ATT&amp;CK + OWASP Agentic AI 2025/2026)</span>
+      <span>5. Live Guard Event Feed (SSE) &amp; Multi-AI Triage Packet</span>
+      <span class="row">
+        <span id="sse-badge" class="pill ok">SSE Connecting...</span>
+        <button onclick="exportTriage()">Export Multi-AI Triage Packet</button>
+      </span>
+    </h2>
+    <div id="live-metrics" class="muted">Streaming anonymized SBK / HWN / Self-Protect events &amp; Governor telemetry in real time...</div>
+    <div id="incidents-wrap" class="muted">No incidents recorded yet.</div>
+    <pre id="triage-out" style="display:none"></pre>
+  </section>
+
+  <section class="card wide">
+    <h2>
+      <span>6. HWN Built-in Purple-Team Drill (MITRE ATT&amp;CK + OWASP Agentic AI 2025/2026)</span>
       <button class="primary" onclick="runRedteam()">Run 12/12 Sandboxed Drill</button>
     </h2>
     <div id="rt-summary" class="muted">Executes 12 online-standard attack scenarios inside an isolated ephemeral sandbox (0 host impact).</div>
@@ -99,7 +112,7 @@
   </section>
 
   <section class="card wide">
-    <h2><span>6. Universal AI Plugin &amp; Agent Endpoints (Claude · Gemini · ChatGPT · Hermes · MCP)</span><span class="pill ok">OpenAPI 3.1 + MCP</span></h2>
+    <h2><span>7. Universal AI Plugin &amp; Agent Endpoints (Claude · Gemini · ChatGPT · Hermes · MCP)</span><span class="pill ok">OpenAPI 3.1 + MCP</span></h2>
     <div class="kv">
       <div class="k">OpenAPI 3.1 Schema (ChatGPT Custom GPT Actions / Gemini Extensions / LangChain)</div>
       <div class="v"><a style="color:var(--accent)" href="/openapi.json" target="_blank">/openapi.json</a></div>
@@ -180,7 +193,35 @@ async function runRedteam() {
   document.getElementById("rt-table-wrap").innerHTML =
     `<table><thead><tr><th>Status</th><th>ID</th><th>Scenario</th><th>Time</th><th>Evidence</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
+async function exportTriage() {
+  const pre = document.getElementById("triage-out");
+  pre.style.display = "block";
+  pre.textContent = "Generating anonymized Multi-AI Triage Packet...";
+  const d = await api("/api/v1/triage/packet", { method: "POST", body: "{}" });
+  pre.textContent = JSON.stringify(d, null, 2);
+}
+function startSse() {
+  const qs = TOKEN ? `?token=${encodeURIComponent(TOKEN)}` : "";
+  const es = new EventSource("/api/v1/events/stream" + qs);
+  es.addEventListener("usn_tick", ev => {
+    document.getElementById("sse-badge").textContent = "SSE LIVE";
+    const d = JSON.parse(ev.data);
+    document.getElementById("live-metrics").textContent =
+      `Live Tick: ${d.timestamp.slice(0,19)}Z | Governor: ${d.governor_mode} | CPU: ${Number(d.cpu_percent).toFixed(1)}% | RAM: ${Number(d.memory_percent).toFixed(1)}% | Incidents: ${d.incidents.length}`;
+    if (!d.incidents.length) {
+      document.getElementById("incidents-wrap").innerHTML = `<span class="muted">Clean — no incidents recorded in attached DB/log.</span>`;
+      return;
+    }
+    const rows = d.incidents.map(i =>
+      `<tr><td><code>${(i.timestamp || "").slice(0,19)}</code></td><td>${i.engine}</td><td class="${i.severity === 'CRITICAL' ? 'tag-fail' : 'tag-pass'}">${i.severity}</td><td><code>${i.code}</code></td><td class="muted">${i.target}</td></tr>`
+    ).join("");
+    document.getElementById("incidents-wrap").innerHTML =
+      `<table><thead><tr><th>Time</th><th>Engine</th><th>Severity</th><th>Code</th><th>Scrubbed Target</th></tr></thead><tbody>${rows}</tbody></table>`;
+  });
+  es.onerror = () => { document.getElementById("sse-badge").textContent = "SSE Reconnecting..."; };
+}
 refreshOverview();
+startSse();
 </script>
 </body>
 </html>
