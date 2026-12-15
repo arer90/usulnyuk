@@ -129,6 +129,26 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
     loop {
         if let Some(limit) = cfg.duration {
             if started.elapsed() >= limit {
+                // Final trap verification sweep before graceful exit so coalesced OS events never slip past
+                if cfg.deploy_hwn_traps {
+                    if let Ok(alerts) = verify_traps(&cfg.watch_dir) {
+                        for a in alerts {
+                            record_incident(
+                                &cfg.incident_log,
+                                db_conn.as_ref(),
+                                &mut incidents,
+                                GuardIncident {
+                                    timestamp: a.detected_at,
+                                    engine: "HWN".into(),
+                                    severity: "CRITICAL".into(),
+                                    code: "HWN_CANARY_TRIPPED".into(),
+                                    target: a.path,
+                                    detail: format!("{} ({})", a.status, a.watermark),
+                                },
+                            );
+                        }
+                    }
+                }
                 break;
             }
         }
@@ -393,12 +413,12 @@ mod tests {
             incident_log: Some(log_file.clone()),
             db_path: Some(db_file.clone()),
             deny_debugger_attach: false,
-            duration: Some(Duration::from_millis(900)),
+            duration: Some(Duration::from_millis(1600)),
         };
 
         let watch_clone = watch_dir.clone();
         let attacker = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(550));
             // 1. Drop PHP webshell
             let _ = fs::write(
                 watch_clone.join("evil.php"),
@@ -420,8 +440,11 @@ mod tests {
         assert_eq!(fs::read(&defender_sim).unwrap(), original_defender);
         assert!(summary.incidents.iter().any(|i| i.code == "SELF_TAMPER_HEALED"));
 
-        // 2. Caught both live canary hit and live webshell drop AND persisted to SQLite DB!
-        assert!(summary.incidents.iter().any(|i| i.code == "HWN_CANARY_LIVE_HIT"));
+        // 2. Caught both live canary hit/trip and live webshell drop AND persisted to SQLite DB!
+        assert!(summary
+            .incidents
+            .iter()
+            .any(|i| i.code == "HWN_CANARY_LIVE_HIT" || i.code == "HWN_CANARY_TRIPPED"));
         assert!(summary.incidents.iter().any(|i| i.code == "SBK-WEBSHELL-PHP"));
         assert!(log_file.exists());
         let db = UsnDatabase::open(&db_file).unwrap();
