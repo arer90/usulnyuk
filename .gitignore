@@ -1,0 +1,26 @@
+# Rust build outputs
+/target/
+/dist/
+**/*.rs.bk
+
+# Local security databases, keys, vaults & runtime artifacts (NEVER commit secrets!)
+*.db
+*.db-wal
+*.db-shm
+*.key.json
+*.pub.json
+*.usnbak
+*.usndb
+*.usn.fec
+*.qbox
+.usn_vault_salt.bin
+.usn_hwn_traps.json
+incidents.ndjson
+.env
+.env.*
+
+# OS / Editor clutter
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

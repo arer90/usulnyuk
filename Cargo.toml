@@ -1,0 +1,100 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/usn-crypto",
+    "crates/usn-lowlevel",
+    "crates/usn-privacy",
+    "crates/usn-governor",
+    "crates/usn-storage",
+    "crates/usn-vuln",
+    "crates/usn-db",
+    "crates/usn-selfprotect",
+    "crates/usn-backup",
+    "crates/usn-sbk",
+    "crates/usn-hwn",
+    "crates/usn-guard",
+    "crates/usn-mcp",
+    "crates/usn-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Usulnyuk (usn) — Ultra-light multidisciplinary security engine: SBK (Saebyeok) + HWN (Hwanghon) + Light-to-PQC Crypto + Bad-Sector Self-Healing + AI-Attack Defense + Built-in MCP"
+
+[workspace.dependencies]
+anyhow = "1.0"
+thiserror = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+hex = "0.4"
+zeroize = { version = "1.8", features = ["derive"] }
+blake3 = "1.5"
+rand = "0.8"
+regex = "1.10"
+walkdir = "2.5"
+rayon = "1.10"
+sysinfo = "0.33"
+clap = { version = "4.5", features = ["derive"] }
+toml = "0.8"
+libc = "0.2"
+
+# Adaptive Cryptography (Light -> Standard -> NIST Post-Quantum FIPS 203/204/205)
+ascon-aead = "0.4"
+chacha20poly1305 = "0.10"
+aes-gcm = "0.10"
+argon2 = "0.5"
+x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+fips203 = "0.4"
+fips204 = "0.4"
+fips205 = "0.4"
+
+# Storage Bad-Sector Self-Healing (SIMD Reed-Solomon Erasure Coding)
+reed-solomon-simd = "3.0"
+notify = "6.1"
+flate2 = "1.0"
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Internal workspace crates
+usn-crypto = { path = "crates/usn-crypto" }
+usn-lowlevel = { path = "crates/usn-lowlevel" }
+usn-privacy = { path = "crates/usn-privacy" }
+usn-governor = { path = "crates/usn-governor" }
+usn-storage = { path = "crates/usn-storage" }
+usn-vuln = { path = "crates/usn-vuln" }
+usn-db = { path = "crates/usn-db" }
+usn-selfprotect = { path = "crates/usn-selfprotect" }
+usn-backup = { path = "crates/usn-backup" }
+usn-sbk = { path = "crates/usn-sbk" }
+usn-hwn = { path = "crates/usn-hwn" }
+usn-guard = { path = "crates/usn-guard" }
+usn-mcp = { path = "crates/usn-mcp" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Hybrid Low-Cost / High-Speed Optimization:
+# Keep binary compact (`z`) overall, while vectorizing hot crypto, hashing & Reed-Solomon crates at `opt-level = 3`!
+[profile.release.package.usn-crypto]
+opt-level = 3
+[profile.release.package.blake3]
+opt-level = 3
+[profile.release.package.aes-gcm]
+opt-level = 3
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+[profile.release.package.ascon-aead]
+opt-level = 3
+[profile.release.package.fips203]
+opt-level = 3
+[profile.release.package.fips204]
+opt-level = 3
+[profile.release.package.reed-solomon-simd]
+opt-level = 3

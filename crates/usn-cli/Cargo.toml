@@ -1,0 +1,28 @@
+[package]
+name = "usn-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "usn"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+usn-crypto.workspace = true
+usn-lowlevel.workspace = true
+usn-privacy.workspace = true
+usn-governor.workspace = true
+usn-storage.workspace = true
+usn-vuln.workspace = true
+usn-db.workspace = true
+usn-selfprotect.workspace = true
+usn-backup.workspace = true
+usn-sbk.workspace = true
+usn-hwn.workspace = true
+usn-guard.workspace = true
+usn-mcp.workspace = true

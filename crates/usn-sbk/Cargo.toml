@@ -1,0 +1,21 @@
+[package]
+name = "usn-sbk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+hex.workspace = true
+regex.workspace = true
+walkdir.workspace = true
+rayon.workspace = true
+flate2.workspace = true
+sysinfo.workspace = true
+usn-crypto.workspace = true
+usn-db.workspace = true
+usn-governor.workspace = true

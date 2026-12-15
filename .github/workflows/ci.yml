@@ -1,0 +1,29 @@
+name: Usulnyuk Security CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Strict Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Workspace & Red-Team Unit Tests
+        run: cargo test --workspace
+      - name: Release Build & Purple-Team Drill (12/12 MITRE + OWASP AI)
+        run: |
+          cargo build --release --bin usn
+          ls -lh target/release/usn
+          ./target/release/usn bench
+          ./target/release/usn hwn redteam run

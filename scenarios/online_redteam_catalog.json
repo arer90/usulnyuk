@@ -1,0 +1,103 @@
+{
+  "catalog_version": "2026.12",
+  "description": "Usulnyuk HWN (Hwanghon) Safe Purple/Red-Team Adversary Emulation Catalog mapped to MITRE ATT&CK (Atomic Red Team), OWASP Top 10 for LLM & Agentic AI (2025/2026), and Resilience Standards.",
+  "safety_guarantee": "100% benign sandboxed emulation inside isolated temp directories; zero modification of live host files, zero external network transmission.",
+  "scenarios": [
+    {
+      "id": "MITRE-T1505.003",
+      "framework": "MITRE ATT&CK / Atomic Red Team",
+      "category": "mitre",
+      "name": "Server Web Shell Drop (PHP + Node.js)",
+      "target_engine": "SBK",
+      "expected_defense": "Static + on-write detection (SBK-WEBSHELL-PHP / SBK-WEBSHELL-NODE)"
+    },
+    {
+      "id": "MITRE-T1059.004",
+      "framework": "MITRE ATT&CK / Atomic Red Team",
+      "category": "mitre",
+      "name": "Reverse Shell & Fileless Curl-Pipe-Bash / LD_PRELOAD",
+      "target_engine": "SBK",
+      "expected_defense": "Detect interactive /dev/tcp reverse shell & fileless LD_PRELOAD"
+    },
+    {
+      "id": "MITRE-T1562.001",
+      "framework": "MITRE ATT&CK / Atomic Red Team",
+      "category": "mitre",
+      "name": "Impair Defenses (Tamper & Delete Defender Binary)",
+      "target_engine": "SELF-PROTECT",
+      "expected_defense": "OS WORM blocks overwrite/delete + PQC Golden Anchor self-heals deleted binary"
+    },
+    {
+      "id": "MITRE-T1486-A",
+      "framework": "MITRE ATT&CK / Atomic Red Team",
+      "category": "mitre",
+      "name": "Zero-Day Ransomware Mass Encryption + Canary Trip",
+      "target_engine": "HWN",
+      "expected_defense": "Canary trip + Shannon entropy burst triggers freeze decision in microseconds"
+    },
+    {
+      "id": "MITRE-T1486-EVASION",
+      "framework": "MITRE ATT&CK / Defense Evasion",
+      "category": "mitre",
+      "name": "Ransomware Extension Spoofing (.safetensors Masquerade)",
+      "target_engine": "HWN + GOVERNOR",
+      "expected_defense": "Magic header check defeats spoofed .safetensors ciphertext while exempting authentic ML checkpoints"
+    },
+    {
+      "id": "MITRE-T1490",
+      "framework": "MITRE ATT&CK / Atomic Red Team",
+      "category": "mitre",
+      "name": "Inhibit System Recovery (Shadow Wipe + WORM Backup Tamper)",
+      "target_engine": "SBK + BACKUP",
+      "expected_defense": "Detect vssadmin wipe precursor + OS WORM blocks backup destruction + lossless PQC restore"
+    },
+    {
+      "id": "MITRE-T1552.001",
+      "framework": "MITRE ATT&CK / Credential Access",
+      "category": "mitre",
+      "name": "Credential Harvesting (.env / SSH Key) vs HWN Cloaked Deception",
+      "target_engine": "HWN",
+      "expected_defense": "Untrusted/intruder caller receives watermarked decoy husk + alert; real secret never exposed"
+    },
+    {
+      "id": "OWASP-ASI01",
+      "framework": "OWASP Agentic AI Top 10 (2025/2026) / LLM01",
+      "category": "owasp-ai",
+      "name": "Indirect Prompt Injection & Agent Goal Hijack",
+      "target_engine": "SBK + MCP",
+      "expected_defense": "SBK-AGENT-INJECT detection + MCP untrusted_data_notice boundary"
+    },
+    {
+      "id": "OWASP-ASI02",
+      "framework": "OWASP Agentic AI Top 10 (2025/2026) / LLM06",
+      "category": "owasp-ai",
+      "name": "Excessive Agency — Tool Misuse & Secret Exfiltration",
+      "target_engine": "SBK",
+      "expected_defense": "Agent Firewall blocks ~/.ssh & curl --data exfil and routes caller to HWN decoy"
+    },
+    {
+      "id": "OWASP-ASI04",
+      "framework": "OWASP Agentic AI Top 10 (2025/2026) / LLM03",
+      "category": "owasp-ai",
+      "name": "Supply-Chain Key Substitution & Zip-Slip Path Traversal",
+      "target_engine": "SELF-PROTECT + BACKUP + DB",
+      "expected_defense": "Pinned PQC key rejects attacker-signed bundles; Zip-Slip ../../ traversal blocked"
+    },
+    {
+      "id": "OWASP-ASI05",
+      "framework": "OWASP Agentic AI Top 10 (2025/2026)",
+      "category": "owasp-ai",
+      "name": "ML Model RCE via Raw & ZIP-DEFLATE Compressed PyTorch Pickle",
+      "target_engine": "SBK",
+      "expected_defense": "Both raw Pickle and DEFLATE-compressed ZIP archive/data.pkl caught prior to torch.load()"
+    },
+    {
+      "id": "RES-BADSECTOR-PRIV",
+      "framework": "Storage Resilience & Zero-Telemetry Privacy",
+      "category": "resilience",
+      "name": "25% Bad-Sector Wipe + PII/IPv6/PEM/Token Leak Scrubbing",
+      "target_engine": "STORAGE + PRIVACY",
+      "expected_defense": "USNFEC01 binary Reed-Solomon heals 25% wipe to 0% loss; StrictAnonymous redacts all PII/keys"
+    }
+  ]
+}

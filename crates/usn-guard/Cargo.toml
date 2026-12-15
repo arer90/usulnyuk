@@ -1,0 +1,20 @@
+[package]
+name = "usn-guard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+notify.workspace = true
+libc.workspace = true
+usn-crypto.workspace = true
+usn-db.workspace = true
+usn-lowlevel.workspace = true
+usn-governor.workspace = true
+usn-selfprotect.workspace = true
+usn-sbk.workspace = true
+usn-hwn.workspace = true

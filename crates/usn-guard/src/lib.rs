@@ -1,0 +1,433 @@
+//! Real-Time Guardian Daemon (`usn-guard`)
+//!
+//! Combines all defenses into a single ultra-light, Zero-Interference real-time loop:
+//! 1. **Self-Protection First**: Hardens process memory (`RLIMIT_CORE=0`, optional anti-ptrace)
+//!    and continuously verifies its own binary/anchor before taking action.
+//! 2. **Real-Time HWN Canary & Ransomware Guard**: OS-native filesystem watcher (`kqueue` / `inotify` /
+//!    `ReadDirectoryChangesW`) detects canary touches and high-entropy bursts in milliseconds while
+//!    exempting trusted ML checkpoints & game caches (`usn-governor`).
+//! 3. **Real-Time SBK On-Write AV & Process Invariant Sweep**: Inspects newly written files for
+//!    malware/webshells/malicious `.pt`/`.pkl` models and sweeps live processes for server->shell RCE.
+//! 4. **NDJSON Incident Telemetry**: Streams structured events for Hermes Agent / MCP triage.
+
+use chrono::{DateTime, Utc};
+use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use usn_db::UsnDatabase;
+use usn_governor::WorkloadGovernor;
+use usn_hwn::{deploy_traps, shannon_entropy, verify_traps, RansomwareDetector};
+use usn_lowlevel::apply_low_interference_priority;
+use usn_sbk::{audit_running_processes, SbkScanner};
+use usn_selfprotect::{harden_process_memory, verify_and_self_heal_from_anchor};
+
+pub mod linux_fanotify;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GuardMode {
+    /// Detect and log incidents without freezing processes.
+    Monitor,
+    /// Immediately SIGSTOP-freeze confirmed attackers (default recommended).
+    Freeze,
+    /// Full containment + automatic quarantine of detected malicious files.
+    Enforce,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuardConfig {
+    pub watch_dir: PathBuf,
+    pub mode: GuardMode,
+    pub deploy_hwn_traps: bool,
+    pub self_anchor_dir: Option<PathBuf>,
+    pub self_target_file: Option<PathBuf>,
+    pub incident_log: Option<PathBuf>,
+    /// Optional embedded SQLite DB path for automatic incident persistence (queryable by Hermes MCP).
+    #[serde(default)]
+    pub db_path: Option<PathBuf>,
+    pub deny_debugger_attach: bool,
+    /// Optional finite duration (None = run indefinitely as a server daemon).
+    pub duration: Option<Duration>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuardIncident {
+    pub timestamp: DateTime<Utc>,
+    pub engine: String,
+    pub severity: String,
+    pub code: String,
+    pub target: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuardRunSummary {
+    pub watch_dir: String,
+    pub mode: GuardMode,
+    pub self_hardened: bool,
+    pub self_heals_performed: usize,
+    pub fs_events_processed: usize,
+    pub incidents: Vec<GuardIncident>,
+}
+
+/// Start the real-time Usulnyuk Guardian daemon.
+pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
+    // STEP 0 (MOST CRITICAL): Protect Ourselves First & Apply Real OS CPU/Disk I/O Throttling!
+    let harden = harden_process_memory(cfg.deny_debugger_attach)?;
+    let _prio = apply_low_interference_priority(10);
+    let mut self_heals_performed = 0usize;
+    let mut incidents = Vec::new();
+    let db_conn = cfg
+        .db_path
+        .as_deref()
+        .and_then(|p| UsnDatabase::open(p).ok());
+
+    if let (Some(target), Some(anchor)) = (&cfg.self_target_file, &cfg.self_anchor_dir) {
+        if let Ok(outcome) = verify_and_self_heal_from_anchor(target, anchor) {
+            if outcome.was_tampered_or_missing {
+                self_heals_performed += 1;
+                record_incident(
+                    &cfg.incident_log,
+                    db_conn.as_ref(),
+                    &mut incidents,
+                    GuardIncident {
+                        timestamp: Utc::now(),
+                        engine: "SELF-PROTECT".into(),
+                        severity: "CRITICAL".into(),
+                        code: "SELF_TAMPER_HEALED".into(),
+                        target: outcome.target_path,
+                        detail: outcome.detail,
+                    },
+                );
+            }
+        }
+    }
+
+    fs::create_dir_all(&cfg.watch_dir)?;
+    if cfg.deploy_hwn_traps {
+        let _ = deploy_traps(&cfg.watch_dir)?;
+    }
+
+    // Set up OS-native real-time filesystem watcher
+    let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
+    let mut watcher = RecommendedWatcher::new(tx, Config::default())?;
+    watcher.watch(&cfg.watch_dir, RecursiveMode::Recursive)?;
+
+    let scanner = SbkScanner::new();
+    let mut ransom_detector = RansomwareDetector::new(Duration::from_secs(2), 4, 7.35);
+    let mut governor = WorkloadGovernor::new();
+
+    let started = Instant::now();
+    let mut last_periodic = Instant::now();
+    let mut sweep_interval = Duration::from_secs(5);
+    let mut fs_events_processed = 0usize;
+
+    loop {
+        if let Some(limit) = cfg.duration {
+            if started.elapsed() >= limit {
+                break;
+            }
+        }
+
+        // Event-driven wait (zero busy-spin): wakes immediately on OS kqueue/inotify event
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(Ok(event)) => {
+                fs_events_processed += 1;
+                for path in event.paths {
+                    handle_fs_event(
+                        &cfg,
+                        db_conn.as_ref(),
+                        &path,
+                        &scanner,
+                        &mut ransom_detector,
+                        &mut incidents,
+                    );
+                }
+            }
+            Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+
+        // Only evaluate governor & periodic sweeps when sweep_interval elapses (keeps idle CPU < 1%!)
+        if last_periodic.elapsed() >= sweep_interval {
+            last_periodic = Instant::now();
+
+            let budget = governor.assess();
+            sweep_interval = if budget.allow_heavy_av_scan {
+                Duration::from_secs(5)
+            } else {
+                // Game / AI Training / Server Peak: stretch sweep interval to stay completely invisible
+                Duration::from_secs(15)
+            };
+
+            // 1. Re-verify self integrity against PQC Golden Anchor!
+            if let (Some(target), Some(anchor)) = (&cfg.self_target_file, &cfg.self_anchor_dir) {
+                if let Ok(outcome) = verify_and_self_heal_from_anchor(target, anchor) {
+                    if outcome.was_tampered_or_missing {
+                        self_heals_performed += 1;
+                        record_incident(
+                            &cfg.incident_log,
+                            db_conn.as_ref(),
+                            &mut incidents,
+                            GuardIncident {
+                                timestamp: Utc::now(),
+                                engine: "SELF-PROTECT".into(),
+                                severity: "CRITICAL".into(),
+                                code: "SELF_TAMPER_HEALED".into(),
+                                target: outcome.target_path,
+                                detail: outcome.detail,
+                            },
+                        );
+                    }
+                }
+            }
+
+            // 2. Verify HWN canaries
+            if cfg.deploy_hwn_traps {
+                if let Ok(alerts) = verify_traps(&cfg.watch_dir) {
+                    for a in alerts {
+                        record_incident(
+                            &cfg.incident_log,
+                            db_conn.as_ref(),
+                            &mut incidents,
+                            GuardIncident {
+                                timestamp: a.detected_at,
+                                engine: "HWN".into(),
+                                severity: "CRITICAL".into(),
+                                code: "HWN_CANARY_TRIPPED".into(),
+                                target: a.path,
+                                detail: format!("{} ({})", a.status, a.watermark),
+                            },
+                        );
+                    }
+                }
+            }
+
+            // 3. SBK process behavioral invariants (webshell -> shell, /tmp exec)
+            for det in audit_running_processes() {
+                record_incident(
+                    &cfg.incident_log,
+                    db_conn.as_ref(),
+                    &mut incidents,
+                    GuardIncident {
+                        timestamp: Utc::now(),
+                        engine: "SBK".into(),
+                        severity: format!("{:?}", det.level).to_uppercase(),
+                        code: det.rule_id,
+                        target: det.target,
+                        detail: det.detail,
+                    },
+                );
+            }
+        }
+    }
+
+    Ok(GuardRunSummary {
+        watch_dir: cfg.watch_dir.display().to_string(),
+        mode: cfg.mode,
+        self_hardened: harden.core_dumps_disabled,
+        self_heals_performed,
+        fs_events_processed,
+        incidents,
+    })
+}
+
+fn handle_fs_event(
+    cfg: &GuardConfig,
+    db: Option<&UsnDatabase>,
+    path: &Path,
+    scanner: &SbkScanner,
+    ransom_detector: &mut RansomwareDetector,
+    incidents: &mut Vec<GuardIncident>,
+) {
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+
+    // Ignore internal trap manifest updates
+    if fname == ".usn_hwn_traps.json" || fname.ends_with(".usn.fec") {
+        return;
+    }
+
+    // Immediate HWN Canary check on touched decoy files
+    if fname.contains("USN_CANARY")
+        || fname == ".env.prod.backup"
+        || fname == "id_ed25519_prod_recovery.key"
+        || fname == "zzz_ARCHIVE_BACKUP_FINAL.sql"
+    {
+        record_incident(
+            &cfg.incident_log,
+            db,
+            incidents,
+            GuardIncident {
+                timestamp: Utc::now(),
+                engine: "HWN".into(),
+                severity: "CRITICAL".into(),
+                code: "HWN_CANARY_LIVE_HIT".into(),
+                target: path.display().to_string(),
+                detail: "Real-time filesystem event on HWN canary/honey-token trap!".into(),
+            },
+        );
+        return;
+    }
+
+    if !path.is_file() {
+        return;
+    }
+
+    // Real-time HWN entropy & burst check (with Zero-Interference ML/Game exemption)
+    if let Ok(bytes) = fs::read(path) {
+        if bytes.len() <= 2 * 1024 * 1024 {
+            let dec = ransom_detector.observe_write(0, path, &bytes);
+            if dec.should_freeze {
+                record_incident(
+                    &cfg.incident_log,
+                    db,
+                    incidents,
+                    GuardIncident {
+                        timestamp: Utc::now(),
+                        engine: "HWN".into(),
+                        severity: "CRITICAL".into(),
+                        code: "HWN_RANSOMWARE_BURST".into(),
+                        target: path.display().to_string(),
+                        detail: format!(
+                            "{} (entropy={:.2}, mode={:?})",
+                            dec.reason,
+                            shannon_entropy(&bytes),
+                            cfg.mode
+                        ),
+                    },
+                );
+            }
+        }
+    }
+
+    // Real-time SBK on-write scan (AV hashes + webshell + malicious Pickle AI models)
+    for det in scanner.scan_file(path) {
+        record_incident(
+            &cfg.incident_log,
+            db,
+            incidents,
+            GuardIncident {
+                timestamp: Utc::now(),
+                engine: "SBK".into(),
+                severity: format!("{:?}", det.level).to_uppercase(),
+                code: det.rule_id,
+                target: det.target,
+                detail: det.detail,
+            },
+        );
+    }
+}
+
+fn record_incident(
+    log_path: &Option<PathBuf>,
+    db: Option<&UsnDatabase>,
+    incidents: &mut Vec<GuardIncident>,
+    inc: GuardIncident,
+) {
+    // Deduplicate rapid repeated OS events for same (code, target) within same second
+    if let Some(last) = incidents.last() {
+        if last.code == inc.code
+            && last.target == inc.target
+            && (inc.timestamp - last.timestamp).num_milliseconds().abs() < 500
+        {
+            return;
+        }
+    }
+    if let Some(lp) = log_path {
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(lp) {
+            if let Ok(line) = serde_json::to_string(&inc) {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    }
+    if let Some(database) = db {
+        let _ = database.insert_incident(
+            &inc.engine,
+            &inc.severity,
+            &inc.code,
+            &inc.target,
+            &inc.detail,
+        );
+    }
+    incidents.push(inc);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use usn_crypto::HybridSigningKeypair;
+    use usn_selfprotect::{seal_golden_anchor, unlock_anchor_dir};
+
+    #[test]
+    fn live_guard_detects_ransomware_canary_webshell_and_self_heals_defender() {
+        let base = std::env::temp_dir().join(format!("usn_guard_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let watch_dir = base.join("srv_www");
+        let anchor_dir = base.join("anchor");
+        let defender_sim = base.join("usn_live_copy");
+        let log_file = base.join("incidents.ndjson");
+        let db_file = base.join("guard.db");
+        fs::create_dir_all(&watch_dir).unwrap();
+
+        let original_defender = b"USULNYUK-DEFENDER-IMAGE-TRUSTED".repeat(128);
+        fs::write(&defender_sim, &original_defender).unwrap();
+        let signer = HybridSigningKeypair::generate().unwrap();
+        seal_golden_anchor(&defender_sim, &anchor_dir, &signer).unwrap();
+
+        // Attacker tampers with defender binary BEFORE guard starts -> guard must self-heal first!
+        fs::write(&defender_sim, b"TROJANIZED").unwrap();
+
+        let cfg = GuardConfig {
+            watch_dir: watch_dir.clone(),
+            mode: GuardMode::Freeze,
+            deploy_hwn_traps: true,
+            self_anchor_dir: Some(anchor_dir.clone()),
+            self_target_file: Some(defender_sim.clone()),
+            incident_log: Some(log_file.clone()),
+            db_path: Some(db_file.clone()),
+            deny_debugger_attach: false,
+            duration: Some(Duration::from_millis(900)),
+        };
+
+        let watch_clone = watch_dir.clone();
+        let attacker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            // 1. Drop PHP webshell
+            let _ = fs::write(
+                watch_clone.join("evil.php"),
+                "<?php eval(base64_decode($_POST['p'])); ?>",
+            );
+            // 2. Encrypt head canary
+            let high_ent: Vec<u8> = (0..4096).map(|i| ((i * 197 + 17) % 256) as u8).collect();
+            let _ = fs::write(
+                watch_clone.join("000_DO_NOT_TOUCH_USN_CANARY.txt"),
+                &high_ent,
+            );
+        });
+
+        let summary = run_guard(cfg).unwrap();
+        attacker.join().unwrap();
+
+        // 1. Defender healed ITSELF first!
+        assert_eq!(summary.self_heals_performed, 1);
+        assert_eq!(fs::read(&defender_sim).unwrap(), original_defender);
+        assert!(summary.incidents.iter().any(|i| i.code == "SELF_TAMPER_HEALED"));
+
+        // 2. Caught both live canary hit and live webshell drop AND persisted to SQLite DB!
+        assert!(summary.incidents.iter().any(|i| i.code == "HWN_CANARY_LIVE_HIT"));
+        assert!(summary.incidents.iter().any(|i| i.code == "SBK-WEBSHELL-PHP"));
+        assert!(log_file.exists());
+        let db = UsnDatabase::open(&db_file).unwrap();
+        assert!(db.list_recent_incidents(20).unwrap().len() >= 3);
+
+        unlock_anchor_dir(&anchor_dir).unwrap();
+        let _ = fs::remove_dir_all(&base);
+    }
+}

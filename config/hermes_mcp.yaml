@@ -1,0 +1,28 @@
+# Hermes Agent MCP Configuration for Usulnyuk (`usn`)
+# Merge into ~/.hermes/config.yaml
+
+mcp_servers:
+  # 1. Local Workstation / Single-Server stdio MCP (zero open ports)
+  usulnyuk_local_audit:
+    command: "usn"
+    args: ["mcp", "serve", "--scope", "readonly", "--privacy", "pseudonymous"]
+
+  usulnyuk_local_operator:
+    command: "usn"
+    args: ["mcp", "serve", "--scope", "operator", "--privacy", "pseudonymous"]
+
+  # 2. Remote Multi-Server Fleet via Authenticated Streamable HTTP MCP
+  # On each Linux server (bind loopback + expose via Tailscale/WireGuard or SSH tunnel):
+  #   usn mcp serve-http --bind 127.0.0.1:8787 --token "$USN_MCP_TOKEN" --scope operator
+  #
+  # SSH tunnel example from operator workstation:
+  #   ssh -fNL 8787:127.0.0.1:8787 prod-web-01
+  usulnyuk_prod_web_01:
+    url: "http://127.0.0.1:8787/mcp"
+    headers:
+      Authorization: "Bearer REPLACE_WITH_SERVER_01_TOKEN"
+
+  usulnyuk_gpu_train_01:
+    url: "http://100.64.0.12:8787/mcp" # Tailscale / WireGuard private mesh IP
+    headers:
+      Authorization: "Bearer REPLACE_WITH_GPU_SERVER_TOKEN"
