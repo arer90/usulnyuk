@@ -109,12 +109,12 @@ pub fn probe_fanotify_capability() -> FanotifyCapability {
                 };
             }
         }
-        return FanotifyCapability {
+        FanotifyCapability {
             platform: "linux".into(),
             kernel_fanotify_supported: true,
             pre_exec_blocking_ready: false,
             note: "Linux kernel supports fanotify; run with CAP_SYS_ADMIN/root for FAN_OPEN_EXEC_PERM blocking (auto-falling back to inotify)".into(),
-        };
+        }
     }
 
     #[cfg(not(target_os = "linux"))]

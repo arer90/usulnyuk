@@ -212,8 +212,8 @@ pub fn lock_immutable(path: &Path) -> Result<LockStrength, SelfProtectError> {
         use std::os::unix::io::AsRawFd;
         // Try Linux FS_IOC_SETFLAGS with FS_IMMUTABLE_FL (0x00000010); requires root/CAP_LINUX_IMMUTABLE
         if let Ok(file) = fs::File::open(path) {
-            const FS_IOC_GETFLAGS: libc::c_ulong = 0x8008_6601;
-            const FS_IOC_SETFLAGS: libc::c_ulong = 0x4008_6602;
+            const FS_IOC_GETFLAGS: libc::Ioctl = 0x8008_6601u32 as libc::Ioctl;
+            const FS_IOC_SETFLAGS: libc::Ioctl = 0x4008_6602u32 as libc::Ioctl;
             const FS_IMMUTABLE_FL: libc::c_long = 0x0000_0010;
             let mut flags: libc::c_long = 0;
             let fd = file.as_raw_fd();
@@ -247,8 +247,8 @@ pub fn unlock_immutable(path: &Path) -> Result<(), SelfProtectError> {
     {
         use std::os::unix::io::AsRawFd;
         if let Ok(file) = fs::File::open(path) {
-            const FS_IOC_GETFLAGS: libc::c_ulong = 0x8008_6601;
-            const FS_IOC_SETFLAGS: libc::c_ulong = 0x4008_6602;
+            const FS_IOC_GETFLAGS: libc::Ioctl = 0x8008_6601u32 as libc::Ioctl;
+            const FS_IOC_SETFLAGS: libc::Ioctl = 0x4008_6602u32 as libc::Ioctl;
             const FS_IMMUTABLE_FL: libc::c_long = 0x0000_0010;
             let mut flags: libc::c_long = 0;
             let fd = file.as_raw_fd();

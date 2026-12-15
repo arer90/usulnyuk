@@ -257,6 +257,7 @@ fn match_advisory(
     }
 }
 
+#[allow(clippy::ptr_arg)]
 fn check_secret_file_permissions(
     #[allow(unused_variables)] path: &Path,
     #[allow(unused_variables)] findings: &mut Vec<VulnFinding>,

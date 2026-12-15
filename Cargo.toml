@@ -23,7 +23,6 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "Usulnyuk (usn) — Ultra-light multidisciplinary security engine: SBK (Saebyeok) + HWN (Hwanghon) + Light-to-PQC Crypto + Bad-Sector Self-Healing + AI-Attack Defense + Built-in MCP"
 
 [workspace.dependencies]
 anyhow = "1.0"
@@ -75,7 +74,6 @@ usn-sbk = { path = "crates/usn-sbk" }
 usn-hwn = { path = "crates/usn-hwn" }
 usn-guard = { path = "crates/usn-guard" }
 usn-mcp = { path = "crates/usn-mcp" }
-usn-mobile = { path = "crates/usn-mobile" }
 
 [profile.release]
 opt-level = "z"
