@@ -37,6 +37,9 @@
   .tag-pass { color: var(--ok); font-weight: 700; }
   .tag-fail { color: var(--danger); font-weight: 700; }
   .muted { color: var(--muted); font-size: 12.5px; }
+  .banner { max-width: 1220px; margin: 16px auto 0; padding: 14px 20px; border-radius: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid rgba(16,185,129,0.4); background: rgba(16,185,129,0.09); }
+  .banner.alert { border-color: rgba(239,68,68,0.55); background: rgba(239,68,68,0.12); }
+  .banner-title { font-size: 16px; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -51,6 +54,14 @@
     <button onclick="refreshOverview()">Refresh</button>
   </div>
 </header>
+
+<section id="traffic-banner" class="banner">
+  <div>
+    <div id="traffic-title" class="banner-title">SAFE · 보호 중 (위협 없음)</div>
+    <div id="traffic-sub" class="muted">로컬 엔진이 실시간으로 감시 중입니다. 개인정보는 외부로 전송되지 않습니다.</div>
+  </div>
+  <span id="traffic-pill" class="pill ok">GREEN</span>
+</section>
 
 <main>
   <section class="card">
@@ -208,10 +219,22 @@ function startSse() {
     const d = JSON.parse(ev.data);
     document.getElementById("live-metrics").textContent =
       `Live Tick: ${d.timestamp.slice(0,19)}Z | Governor: ${d.governor_mode} | CPU: ${Number(d.cpu_percent).toFixed(1)}% | RAM: ${Number(d.memory_percent).toFixed(1)}% | Incidents: ${d.incidents.length}`;
+    const banner = document.getElementById("traffic-banner");
+    const tTitle = document.getElementById("traffic-title");
+    const tSub = document.getElementById("traffic-sub");
+    const tPill = document.getElementById("traffic-pill");
     if (!d.incidents.length) {
+      banner.classList.remove("alert");
+      tTitle.textContent = "SAFE · 보호 중 (탐지된 위협 없음)";
+      tSub.textContent = `Governor: ${d.governor_mode} | CPU ${Number(d.cpu_percent).toFixed(1)}% | 게임·작업 방해 없이 보호 중`;
+      tPill.textContent = "GREEN";
       document.getElementById("incidents-wrap").innerHTML = `<span class="muted">Clean — no incidents recorded in attached DB/log.</span>`;
       return;
     }
+    banner.classList.add("alert");
+    tTitle.textContent = `ALERT · 위협 ${d.incidents.length}건 감지 및 차단 기록됨`;
+    tSub.textContent = `최근 이벤트: ${d.incidents[0].code} (${d.incidents[0].engine}) — 아래 표에서 확인하세요.`;
+    tPill.textContent = "RED";
     const rows = d.incidents.map(i =>
       `<tr><td><code>${(i.timestamp || "").slice(0,19)}</code></td><td>${i.engine}</td><td class="${i.severity === 'CRITICAL' ? 'tag-fail' : 'tag-pass'}">${i.severity}</td><td><code>${i.code}</code></td><td class="muted">${i.target}</td></tr>`
     ).join("");

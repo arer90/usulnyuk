@@ -35,6 +35,7 @@ use usn_intel::{
     validate_ai_proposed_yara,
 };
 
+mod launcher;
 mod setup_ai;
 mod tui;
 use usn_hwn::{
@@ -74,8 +75,78 @@ struct Cli {
     command: Commands,
 }
 
+#[derive(Copy, Clone, ValueEnum)]
+enum ProfileArg {
+    Easy,
+    Dev,
+    Server,
+    Ai,
+}
+
+impl From<ProfileArg> for launcher::LaunchProfile {
+    fn from(v: ProfileArg) -> Self {
+        match v {
+            ProfileArg::Easy => launcher::LaunchProfile::Easy,
+            ProfileArg::Dev => launcher::LaunchProfile::Dev,
+            ProfileArg::Server => launcher::LaunchProfile::Server,
+            ProfileArg::Ai => launcher::LaunchProfile::Ai,
+        }
+    }
+}
+
+#[derive(clap::Args, Clone)]
+struct QuickLaunchArgs {
+    /// Directory to watch/protect (auto-chosen per profile if omitted)
+    #[arg(long)]
+    watch: Option<PathBuf>,
+    /// State directory for local SQLite DB, logs & watchdogs (default: ~/.usulnyuk)
+    #[arg(long)]
+    state_dir: Option<PathBuf>,
+    /// Local web console bind address (unused in headless `server` mode)
+    #[arg(long, default_value = "127.0.0.1:8788")]
+    bind: String,
+    /// Auto-link ONLY installed AI clients in safe `readonly + strict` mode
+    #[arg(long)]
+    link_ai: bool,
+    /// Automatically open the traffic-light web console in your browser (easy/dev/ai)
+    #[arg(long)]
+    open_ui: bool,
+    /// Run initialization & pre-flight checks only, print JSON status, and exit
+    #[arg(long)]
+    check_only: bool,
+    /// Optional timed run duration in seconds (omit for continuous protection)
+    #[arg(long)]
+    duration_secs: Option<u64>,
+    /// Optional opt-in emergency alert webhook URL (default OFF / zero-telemetry)
+    #[arg(long)]
+    alert_webhook: Option<String>,
+}
+
 #[derive(Subcommand)]
 enum Commands {
+    /// 1-Click Auto Start (profiles: easy | dev | server | ai)
+    #[command(visible_alias = "easy")]
+    Start {
+        #[arg(long, value_enum, default_value_t = ProfileArg::Easy)]
+        profile: ProfileArg,
+        #[command(flatten)]
+        args: QuickLaunchArgs,
+    },
+    /// Developer Mode: workspace AV/YARA/CVE/Pickle scan + real-time guard + coding-AI safe shield
+    Dev {
+        #[command(flatten)]
+        args: QuickLaunchArgs,
+    },
+    /// Server Mode: headless zero-UI enforce daemon + PQC Golden Anchor + systemd/launchd watchdog
+    Server {
+        #[command(flatten)]
+        args: QuickLaunchArgs,
+    },
+    /// AI-Only Mode: ML model scan + 12/12 OWASP Agentic AI drill + authenticated MCP/OpenAPI console
+    Ai {
+        #[command(flatten)]
+        args: QuickLaunchArgs,
+    },
     /// SBK (Saebyeok · 새벽): Antivirus, AI Model/Agent Firewall, Anti-Hacking & Safe Recovery
     #[command(visible_aliases = ["saebyeok", "dawn"])]
     Sbk {
@@ -204,6 +275,9 @@ enum Commands {
         /// Preview every config change without modifying disk
         #[arg(long)]
         dry_run: bool,
+        /// Only configure AI clients already detected on this machine
+        #[arg(long)]
+        detected_only: bool,
         /// Executable path/name recorded in MCP config (default: "usn")
         #[arg(long, default_value = "usn")]
         usn_bin: String,
@@ -736,6 +810,23 @@ enum McpCmd {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Commands::Start { profile, args } => {
+            let rep = launcher::run_profile(build_launch_options(profile.into(), args))?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+        }
+        Commands::Dev { args } => {
+            let rep = launcher::run_profile(build_launch_options(launcher::LaunchProfile::Dev, args))?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+        }
+        Commands::Server { args } => {
+            let rep =
+                launcher::run_profile(build_launch_options(launcher::LaunchProfile::Server, args))?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+        }
+        Commands::Ai { args } => {
+            let rep = launcher::run_profile(build_launch_options(launcher::LaunchProfile::Ai, args))?;
+            println!("{}", serde_json::to_string_pretty(&rep)?);
+        }
         Commands::Sbk { cmd } => match cmd {
             SbkCmd::Scan { path, db, yara_dir } => {
                 let mut gov = WorkloadGovernor::new();
@@ -1299,6 +1390,7 @@ fn main() -> Result<()> {
             scope,
             privacy,
             dry_run,
+            detected_only,
             usn_bin,
         } => {
             let scope_str = match scope {
@@ -1318,6 +1410,7 @@ fn main() -> Result<()> {
                 dry_run,
                 usn_bin,
                 home_override: None,
+                detected_only,
             })?;
             println!("{}", serde_json::to_string_pretty(&summary)?);
         }
@@ -1444,6 +1537,24 @@ fn main() -> Result<()> {
         Commands::Bench => run_full_bench()?,
     }
     Ok(())
+}
+
+fn build_launch_options(
+    profile: launcher::LaunchProfile,
+    args: QuickLaunchArgs,
+) -> launcher::LaunchOptions {
+    launcher::LaunchOptions {
+        profile,
+        watch_dir: args.watch,
+        state_dir: args.state_dir,
+        bind_addr: args.bind,
+        link_ai: args.link_ai,
+        open_ui: args.open_ui,
+        check_only: args.check_only,
+        duration_secs: args.duration_secs,
+        alert_webhook: args.alert_webhook,
+        home_override: None,
+    }
 }
 
 fn read_secret_passphrase(

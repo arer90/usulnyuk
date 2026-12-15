@@ -42,6 +42,40 @@ pub struct SetupAiOptions {
     pub dry_run: bool,
     pub usn_bin: String,
     pub home_override: Option<PathBuf>,
+    /// When true, only configure AI clients whose parent app/config directory already exists on disk.
+    pub detected_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DetectedAiClient {
+    pub target: String,
+    pub detected: bool,
+    pub probe_path: String,
+}
+
+/// Detect which AI clients are already installed on this machine without touching any files.
+pub fn detect_installed_ai_clients(home_override: Option<&Path>) -> anyhow::Result<Vec<DetectedAiClient>> {
+    let home = resolve_home(home_override)?;
+    let claude_dir = claude_desktop_config_path(&home)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| home.join(".config").join("Claude"));
+    let probes = vec![
+        ("claude-desktop", claude_dir),
+        ("claude-code", home.join(".claude")),
+        ("gemini-antigravity", home.join(".gemini")),
+        ("cursor", home.join(".cursor")),
+        ("hermes", home.join(".hermes")),
+        ("universal-skill", home.join(".agents")),
+    ];
+    Ok(probes
+        .into_iter()
+        .map(|(name, p)| DetectedAiClient {
+            target: name.into(),
+            detected: p.exists(),
+            probe_path: p.display().to_string(),
+        })
+        .collect())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -231,20 +265,26 @@ pub fn run_setup_ai(opts: SetupAiOptions) -> anyhow::Result<SetupAiSummary> {
     let home = resolve_home(opts.home_override.as_deref())?;
     let mut actions = Vec::new();
     let want = |t: AiTarget| opts.target == AiTarget::All || opts.target == t;
+    let should_apply = |probe: &Path| !opts.detected_only || probe.exists();
 
     if want(AiTarget::ClaudeDesktop) {
         let p = claude_desktop_config_path(&home);
-        actions.push(merge_mcp_json_file(
-            "claude-desktop",
-            &p,
-            &opts.usn_bin,
-            &opts.scope,
-            &opts.privacy,
-            opts.dry_run,
-        )?);
+        let probe = p.parent().unwrap_or(&home);
+        if should_apply(probe) {
+            actions.push(merge_mcp_json_file(
+                "claude-desktop",
+                &p,
+                &opts.usn_bin,
+                &opts.scope,
+                &opts.privacy,
+                opts.dry_run,
+            )?);
+        }
     }
 
-    if want(AiTarget::ClaudeCode) {
+    if want(AiTarget::ClaudeCode)
+        && (should_apply(&home.join(".claude")) || should_apply(&home.join(".claude.json")))
+    {
         actions.push(merge_mcp_json_file(
             "claude-code-mcp",
             &home.join(".claude.json"),
@@ -265,7 +305,8 @@ pub fn run_setup_ai(opts: SetupAiOptions) -> anyhow::Result<SetupAiSummary> {
         )?);
     }
 
-    if want(AiTarget::Gemini) || want(AiTarget::Antigravity) {
+    if (want(AiTarget::Gemini) || want(AiTarget::Antigravity)) && should_apply(&home.join(".gemini"))
+    {
         actions.push(merge_mcp_json_file(
             "gemini-cli-mcp",
             &home.join(".gemini").join("settings.json"),
@@ -286,7 +327,7 @@ pub fn run_setup_ai(opts: SetupAiOptions) -> anyhow::Result<SetupAiSummary> {
         )?);
     }
 
-    if want(AiTarget::Cursor) {
+    if want(AiTarget::Cursor) && should_apply(&home.join(".cursor")) {
         actions.push(merge_mcp_json_file(
             "cursor-mcp",
             &home.join(".cursor").join("mcp.json"),
@@ -297,7 +338,7 @@ pub fn run_setup_ai(opts: SetupAiOptions) -> anyhow::Result<SetupAiSummary> {
         )?);
     }
 
-    if want(AiTarget::Hermes) {
+    if want(AiTarget::Hermes) && should_apply(&home.join(".hermes")) {
         let yaml = format!(
             "# Usulnyuk (usn) Hermes Agent MCP Configuration\nmcp_servers:\n  usulnyuk:\n    command: \"{}\"\n    args: [\"mcp\", \"serve\", \"--scope\", \"{}\", \"--privacy\", \"{}\"]\n",
             opts.usn_bin, opts.scope, opts.privacy
@@ -310,7 +351,7 @@ pub fn run_setup_ai(opts: SetupAiOptions) -> anyhow::Result<SetupAiSummary> {
         )?);
     }
 
-    if want(AiTarget::Skill) {
+    if want(AiTarget::Skill) && should_apply(&home.join(".agents")) {
         actions.push(write_text_config(
             "universal-agent-skill",
             &home
@@ -358,11 +399,25 @@ mod tests {
             dry_run: true,
             usn_bin: "usn".into(),
             home_override: Some(tmp_home.clone()),
+            detected_only: false,
         })
         .unwrap();
         assert!(dry.dry_run);
         assert!(dry.actions.len() >= 6);
         assert!(!tmp_home.join(".hermes").exists());
+
+        // 1b. detected_only mode skips non-installed clients (only touches .claude.json)
+        let det_only = run_setup_ai(SetupAiOptions {
+            target: AiTarget::All,
+            scope: "readonly".into(),
+            privacy: "strict".into(),
+            dry_run: true,
+            usn_bin: "usn".into(),
+            home_override: Some(tmp_home.clone()),
+            detected_only: true,
+        })
+        .unwrap();
+        assert_eq!(det_only.actions.len(), 2); // claude-code-mcp + claude-code-skill only!
 
         // 2. Real apply preserves existing-db, creates backup, and installs SKILL.md
         let applied = run_setup_ai(SetupAiOptions {
@@ -372,6 +427,7 @@ mod tests {
             dry_run: false,
             usn_bin: "usn".into(),
             home_override: Some(tmp_home.clone()),
+            detected_only: false,
         })
         .unwrap();
         let claude_rec = applied
