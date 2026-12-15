@@ -18,6 +18,7 @@ use thiserror::Error;
 use usn_crypto::{blake3_hex, open_symmetric, seal_symmetric, CryptoTier, SealedBox};
 use usn_governor::WorkloadGovernor;
 
+pub mod broker;
 pub mod redteam;
 
 #[derive(Debug, Error)]

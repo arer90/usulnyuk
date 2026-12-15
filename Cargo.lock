@@ -1453,6 +1453,7 @@ dependencies = [
  "usn-governor",
  "usn-guard",
  "usn-hwn",
+ "usn-intel",
  "usn-lowlevel",
  "usn-mcp",
  "usn-privacy",
@@ -1549,6 +1550,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "usn-intel"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "usn-crypto",
+ "usn-db",
+]
+
+[[package]]
 name = "usn-lowlevel"
 version = "0.1.0"
 dependencies = [
@@ -1579,6 +1594,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "usn-mobile"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "usn-crypto",
+ "usn-intel",
+ "usn-privacy",
+]
+
+[[package]]
 name = "usn-privacy"
 version = "0.1.0"
 dependencies = [
@@ -1606,6 +1632,7 @@ dependencies = [
  "usn-crypto",
  "usn-db",
  "usn-governor",
+ "usn-intel",
  "walkdir",
 ]
 

@@ -8,12 +8,14 @@ members = [
     "crates/usn-storage",
     "crates/usn-vuln",
     "crates/usn-db",
+    "crates/usn-intel",
     "crates/usn-selfprotect",
     "crates/usn-backup",
     "crates/usn-sbk",
     "crates/usn-hwn",
     "crates/usn-guard",
     "crates/usn-mcp",
+    "crates/usn-mobile",
     "crates/usn-cli",
 ]
 
@@ -66,12 +68,14 @@ usn-governor = { path = "crates/usn-governor" }
 usn-storage = { path = "crates/usn-storage" }
 usn-vuln = { path = "crates/usn-vuln" }
 usn-db = { path = "crates/usn-db" }
+usn-intel = { path = "crates/usn-intel" }
 usn-selfprotect = { path = "crates/usn-selfprotect" }
 usn-backup = { path = "crates/usn-backup" }
 usn-sbk = { path = "crates/usn-sbk" }
 usn-hwn = { path = "crates/usn-hwn" }
 usn-guard = { path = "crates/usn-guard" }
 usn-mcp = { path = "crates/usn-mcp" }
+usn-mobile = { path = "crates/usn-mobile" }
 
 [profile.release]
 opt-level = "z"

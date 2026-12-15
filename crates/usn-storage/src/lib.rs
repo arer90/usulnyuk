@@ -506,4 +506,26 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn fuzz_malformed_usnfec01_sidecar_returns_error_without_panic() {
+        let dir = std::env::temp_dir().join(format!("usn_fec_fuzz_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("victim.bin");
+        fs::write(&target, b"hello").unwrap();
+        let sc = sidecar_path_for(&target);
+
+        for bad in [
+            &b"USNFEC01"[..],
+            &b"USNFEC01\xff\xff\xff\xff"[..],
+            &b"USNFEC01\x04\x00\x00\x00{bad"[..],
+            &b"not json at all"[..],
+        ] {
+            fs::write(&sc, bad).unwrap();
+            assert!(verify_and_heal(&target, true).is_err());
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

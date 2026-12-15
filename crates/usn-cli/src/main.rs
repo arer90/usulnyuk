@@ -25,6 +25,7 @@ use usn_governor::WorkloadGovernor;
 use usn_guard::{
     linux_fanotify::probe_fanotify_capability, run_guard, GuardConfig, GuardMode,
 };
+use usn_intel::compile_feeds_to_signed_bundle;
 use usn_hwn::{
     deploy_traps, freeze_process, generate_anti_ai_decoy_surface,
     redteam::{catalog as redteam_catalog, run_purple_team_drill, RedTeamCategory},
@@ -105,6 +106,11 @@ enum Commands {
         #[command(subcommand)]
         cmd: DbCmd,
     },
+    /// Threat-Intelligence Feed Compiler & YARA (`.yar`) Rule Engine
+    Intel {
+        #[command(subcommand)]
+        cmd: IntelCmd,
+    },
     /// Self-Protection (Anti-Tamper PQC Attestation, Anti-Debug, OS Immutable Lock, Watchdog)
     #[command(visible_alias = "sp")]
     SelfProtect {
@@ -161,13 +167,16 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum SbkCmd {
-    /// Scan directory for malware hashes, webshells, miners, prompt-injection & malicious Pickle AI models
+    /// Scan directory for malware hashes, webshells, YARA rules, miners, prompt-injection & malicious Pickle AI models
     Scan {
         #[arg(default_value = ".")]
         path: PathBuf,
         /// Optional embedded SQLite DB for incremental scan caching, threat hash lookups & incident logging
         #[arg(long)]
         db: Option<PathBuf>,
+        /// Optional directory of custom `.yar`/`.yara` rules to load in addition to built-in rules
+        #[arg(long)]
+        yara_dir: Option<PathBuf>,
     },
     /// Audit live running processes for behavioral hacking invariants (server->shell, /tmp exec)
     Processes,
@@ -500,6 +509,27 @@ enum PrivacyCmd {
 }
 
 #[derive(Subcommand)]
+enum IntelCmd {
+    /// Compile MalwareBazaar/ThreatFox CSV and/or OSV CVE JSON feeds into a PQC-signed `.usndb` bundle
+    CompileFeed {
+        #[arg(long, default_value = "./usulnyuk.db")]
+        db: PathBuf,
+        #[arg(long)]
+        threat_csv: Option<PathBuf>,
+        #[arg(long)]
+        osv_json: Option<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "2026.12")]
+        version: String,
+        #[arg(long)]
+        signing_key: Option<PathBuf>,
+        #[arg(long)]
+        key_passphrase_file: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
 enum McpCmd {
     /// Start standard JSON-RPC 2.0 MCP server over stdio (local Hermes Agent)
     Serve {
@@ -529,10 +559,13 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Commands::Sbk { cmd } => match cmd {
-            SbkCmd::Scan { path, db } => {
+            SbkCmd::Scan { path, db, yara_dir } => {
                 let mut gov = WorkloadGovernor::new();
                 let budget = gov.assess();
-                let scanner = SbkScanner::new();
+                let mut scanner = SbkScanner::new();
+                if let Some(yd) = yara_dir {
+                    let _ = scanner.load_yara_dir(&yd);
+                }
                 let report = if let Some(db_path) = db {
                     let database = UsnDatabase::open(&db_path)?;
                     scanner.scan_directory_with_db(&path, budget.max_worker_threads, &database)
@@ -759,6 +792,34 @@ fn main() -> Result<()> {
                         "imported_cves": c
                     }))?
                 );
+            }
+        },
+        Commands::Intel { cmd } => match cmd {
+            IntelCmd::CompileFeed {
+                db,
+                threat_csv,
+                osv_json,
+                out,
+                version,
+                signing_key,
+                key_passphrase_file,
+            } => {
+                let mut database = UsnDatabase::open(&db)?;
+                let csv_text = threat_csv.map(fs::read_to_string).transpose()?;
+                let osv_text = osv_json.map(fs::read_to_string).transpose()?;
+                let signer = load_or_generate_signer(
+                    signing_key.as_deref(),
+                    key_passphrase_file.as_deref(),
+                )?;
+                let summary = compile_feeds_to_signed_bundle(
+                    &mut database,
+                    csv_text.as_deref(),
+                    osv_text.as_deref(),
+                    &version,
+                    &out,
+                    &signer,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&summary)?);
             }
         },
         Commands::SelfProtect { cmd } => match cmd {

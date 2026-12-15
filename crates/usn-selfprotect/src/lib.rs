@@ -15,6 +15,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "macos")]
 use std::ffi::CString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -72,8 +73,12 @@ pub enum LockStrength {
 
 /// Disable core dumps (`RLIMIT_CORE = 0`) and enable OS anti-ptrace hardening
 /// so intruders cannot dump Usulnyuk's in-memory encryption keys or cloaked secrets.
-pub fn harden_process_memory(deny_debugger_attach: bool) -> Result<HardeningStatus, SelfProtectError> {
+pub fn harden_process_memory(
+    #[allow(unused_variables)] deny_debugger_attach: bool,
+) -> Result<HardeningStatus, SelfProtectError> {
+    #[allow(unused_mut)]
     let mut core_dumps_disabled = false;
+    #[allow(unused_mut)]
     let mut anti_ptrace_enabled = false;
 
     #[cfg(unix)]

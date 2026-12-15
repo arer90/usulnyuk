@@ -18,10 +18,14 @@
 //!    - macOS: inspects own `sysctl` `P_TRACED` debugger flag + page/ASLR layout.
 
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
 use std::ptr;
+#[cfg(unix)]
 use std::sync::atomic::{compiler_fence, Ordering};
 use thiserror::Error;
 use usn_crypto::CryptoTier;
+#[cfg(windows)]
+use zeroize::Zeroizing;
 
 #[derive(Debug, Error)]
 pub enum LowLevelError {
@@ -166,7 +170,9 @@ pub struct PriorityTuningResult {
 /// Apply OS-native low-priority CPU & idle/throttled disk I/O scheduling to the current process
 /// so gaming, AI training, and production server I/O always get strict kernel priority over Usulnyuk.
 pub fn apply_low_interference_priority(nice_level: i32) -> PriorityTuningResult {
+    #[allow(unused_mut)]
     let mut cpu_nice_applied = false;
+    #[allow(unused_mut)]
     let mut disk_io_throttle_applied = false;
     let mut notes = Vec::new();
 
@@ -203,6 +209,20 @@ pub fn apply_low_interference_priority(nice_level: i32) -> PriorityTuningResult 
         }
     }
 
+    #[cfg(target_os = "windows")]
+    unsafe {
+        let _ = nice_level;
+        // Kernel32 SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS=0x4000)
+        extern "system" {
+            fn GetCurrentProcess() -> *mut core::ffi::c_void;
+            fn SetPriorityClass(hProcess: *mut core::ffi::c_void, dwPriorityClass: u32) -> i32;
+        }
+        if SetPriorityClass(GetCurrentProcess(), 0x0000_4000) != 0 {
+            cpu_nice_applied = true;
+            notes.push("Windows SetPriorityClass(BELOW_NORMAL) OK".into());
+        }
+    }
+
     PriorityTuningResult {
         os: std::env::consts::OS.to_string(),
         cpu_nice_applied,
@@ -227,10 +247,14 @@ pub fn apply_low_interference_priority(nice_level: i32) -> PriorityTuningResult 
 /// - Unreadable (`PROT_NONE`) at rest -> opened to `PROT_READ` ONLY inside `with_secret()`
 /// - Volatile zero-wiped + `SeqCst` compiler fence on `Drop`
 pub struct GuardedSecret {
+    #[cfg(unix)]
     base_ptr: *mut u8,
+    #[cfg(unix)]
     page_size: usize,
     secret_len: usize,
     mlocked: bool,
+    #[cfg(windows)]
+    win_buf: Zeroizing<Vec<u8>>,
 }
 
 // Safety: GuardedSecret owns an exclusive anonymous mmap region and never hands out dangling pointers.
@@ -316,11 +340,21 @@ impl GuardedSecret {
             })
         }
 
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            Err(LowLevelError::Syscall {
-                op: "VirtualLock",
-                detail: "Windows VirtualAlloc/VirtualLock adapter pending Phase 3".into(),
+            extern "system" {
+                fn VirtualLock(lpAddress: *const core::ffi::c_void, dwSize: usize) -> i32;
+            }
+            let win_buf = Zeroizing::new(secret.to_vec());
+            let mlocked = if !win_buf.is_empty() {
+                unsafe { VirtualLock(win_buf.as_ptr() as *const core::ffi::c_void, win_buf.len()) != 0 }
+            } else {
+                false
+            };
+            Ok(Self {
+                secret_len: secret.len(),
+                mlocked,
+                win_buf,
             })
         }
     }
@@ -355,13 +389,9 @@ impl GuardedSecret {
             let _ = libc::mprotect(secret_ptr as *mut libc::c_void, self.page_size, libc::PROT_NONE);
             Ok(result)
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            let _ = f;
-            Err(LowLevelError::Syscall {
-                op: "with_secret",
-                detail: "Unsupported OS".into(),
-            })
+            Ok(f(&self.win_buf))
         }
     }
 }
@@ -384,10 +414,25 @@ impl Drop for GuardedSecret {
             }
             let _ = libc::munmap(self.base_ptr as *mut libc::c_void, self.page_size * 3);
         }
+        #[cfg(windows)]
+        {
+            extern "system" {
+                fn VirtualUnlock(lpAddress: *const core::ffi::c_void, dwSize: usize) -> i32;
+            }
+            if self.mlocked && !self.win_buf.is_empty() {
+                unsafe {
+                    let _ = VirtualUnlock(
+                        self.win_buf.as_ptr() as *const core::ffi::c_void,
+                        self.win_buf.len(),
+                    );
+                }
+            }
+        }
     }
 }
 
 /// Compiler-proof volatile zeroization (prevents dead-store elimination).
+#[cfg(unix)]
 unsafe fn volatile_zero(ptr: *mut u8, len: usize) {
     for i in 0..len {
         ptr::write_volatile(ptr.add(i), 0u8);

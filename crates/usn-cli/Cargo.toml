@@ -20,6 +20,7 @@ usn-governor.workspace = true
 usn-storage.workspace = true
 usn-vuln.workspace = true
 usn-db.workspace = true
+usn-intel.workspace = true
 usn-selfprotect.workspace = true
 usn-backup.workspace = true
 usn-sbk.workspace = true

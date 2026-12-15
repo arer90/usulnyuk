@@ -1,0 +1,15 @@
+[package]
+name = "usn-intel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+hex.workspace = true
+usn-crypto.workspace = true
+usn-db.workspace = true

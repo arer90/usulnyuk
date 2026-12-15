@@ -18,4 +18,5 @@ flate2.workspace = true
 sysinfo.workspace = true
 usn-crypto.workspace = true
 usn-db.workspace = true
+usn-intel.workspace = true
 usn-governor.workspace = true

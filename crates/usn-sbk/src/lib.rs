@@ -21,6 +21,7 @@ use sysinfo::{Pid, ProcessesToUpdate, System};
 use thiserror::Error;
 use usn_crypto::{blake3_hex, open_symmetric, seal_symmetric, CryptoTier, SealedBox};
 use usn_db::UsnDatabase;
+use usn_intel::YaraEngine;
 use walkdir::WalkDir;
 
 /// Standard EICAR antivirus test string (constructed at runtime so host AV tools don't flag source code).
@@ -95,6 +96,7 @@ pub struct QuarantineRecord {
 pub struct SbkScanner {
     malicious_hashes: HashSet<String>,
     patterns: Vec<(&'static str, &'static str, ThreatLevel, Regex, &'static str)>,
+    yara: YaraEngine,
 }
 
 impl Default for SbkScanner {
@@ -164,7 +166,27 @@ impl SbkScanner {
         Self {
             malicious_hashes,
             patterns,
+            yara: YaraEngine::with_builtin_rules(),
         }
+    }
+
+    /// Load additional custom `.yar` / `.yara` files from a directory into this scanner.
+    pub fn load_yara_dir(&mut self, dir: &Path) -> usize {
+        let mut count = 0usize;
+        if let Ok(entries) = fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if matches!(
+                    p.extension().and_then(|s| s.to_str()),
+                    Some("yar") | Some("yara")
+                ) {
+                    if let Ok(n) = self.yara.add_yara_file(&p) {
+                        count += n;
+                    }
+                }
+            }
+        }
+        count
     }
 
     /// Add custom threat BLAKE3 hashes (from signed offline threat bundles).
@@ -221,6 +243,23 @@ impl SbkScanner {
                     });
                 }
             }
+        }
+
+        // Stage 4: Compiled YARA (`.yar`) Multi-Family Rule Engine (Rootkits, MCP Poisoning, UPX ELF, Multi-lang Webshells)
+        for ym in self.yara.scan_bytes(&bytes) {
+            let level = match ym.severity.as_str() {
+                "CRITICAL" => ThreatLevel::Critical,
+                "MEDIUM" => ThreatLevel::Medium,
+                _ => ThreatLevel::High,
+            };
+            out.push(Detection {
+                rule_id: format!("YARA:{}", ym.rule_name),
+                category: "yara:rule".into(),
+                level,
+                target: path.display().to_string(),
+                detail: format!("{} (matched {:?})", ym.description, ym.matched_strings),
+                blake3: Some(hash.clone()),
+            });
         }
 
         out
@@ -581,6 +620,25 @@ pub fn audit_running_processes() -> Vec<Detection> {
                 blake3: None,
             });
         }
+
+        // Invariant 3 (Linux): Fileless execution (`memfd:` or `(deleted)` unlinked binary in /proc/<pid>/exe)
+        #[cfg(target_os = "linux")]
+        {
+            let proc_exe = format!("/proc/{}/exe", pid);
+            if let Ok(link) = fs::read_link(&proc_exe) {
+                let ls = link.to_string_lossy();
+                if ls.contains("memfd:") || ls.ends_with(" (deleted)") {
+                    findings.push(Detection {
+                        rule_id: "SBK-INV-FILELESS".into(),
+                        category: "hacking:fileless-exec".into(),
+                        level: ThreatLevel::Critical,
+                        target: format!("pid={} ({})", pid, ls),
+                        detail: "Fileless memory-resident (`memfd`) or unlinked `(deleted)` binary executing".into(),
+                        blake3: None,
+                    });
+                }
+            }
+        }
     }
 
     findings
@@ -826,5 +884,20 @@ mod tests {
         assert_eq!(r2.files_scanned, 1);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fuzz_malformed_zip_and_truncated_pickle_never_panic() {
+        let cases: &[&[u8]] = &[
+            b"",
+            b"PK\x03\x04",
+            b"PK\x03\x04\xff\xff\xff\xff\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff",
+            b"PK\x03\x04\x14\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x05\x00\x00\x00\x05\x00\x00\x00\x08\x00\x00\x00data.pkl\xff\xff\xff\xff\xff",
+            b"\x80\x05\x93\xff\x00\xfeR",
+        ];
+        for (i, payload) in cases.iter().enumerate() {
+            let p = PathBuf::from(format!("fuzz_{i}.pt"));
+            let _ = scan_pickle_model_bytes(&p, payload, "deadbeef");
+        }
     }
 }

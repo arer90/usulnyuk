@@ -257,7 +257,10 @@ fn match_advisory(
     }
 }
 
-fn check_secret_file_permissions(path: &Path, findings: &mut Vec<VulnFinding>) {
+fn check_secret_file_permissions(
+    #[allow(unused_variables)] path: &Path,
+    #[allow(unused_variables)] findings: &mut Vec<VulnFinding>,
+) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

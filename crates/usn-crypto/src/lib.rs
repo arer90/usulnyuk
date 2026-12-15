@@ -418,6 +418,29 @@ pub struct HybridSignature {
     pub ml_dsa_65_sig: Vec<u8>,
 }
 
+/// Hardware-extensible Root-of-Trust signing interface.
+/// Implemented by software `HybridSigningKeypair` (`Ed25519 + ML-DSA-65`) and directly extensible
+/// to hardware TPM 2.0 / PKCS#11 HSM slots where private keys never leave silicon.
+pub trait RootKeyProvider: Send + Sync {
+    fn verify_key(&self) -> HybridVerifyKey;
+    fn sign_bytes(&self, message: &[u8]) -> Result<HybridSignature, CryptoError>;
+    fn backend_name(&self) -> &'static str;
+}
+
+impl RootKeyProvider for HybridSigningKeypair {
+    fn verify_key(&self) -> HybridVerifyKey {
+        self.public.clone()
+    }
+
+    fn sign_bytes(&self, message: &[u8]) -> Result<HybridSignature, CryptoError> {
+        self.sign(message)
+    }
+
+    fn backend_name(&self) -> &'static str {
+        "software-pqc-ed25519-mldsa65"
+    }
+}
+
 /// Encrypted on-disk container for a persistent Post-Quantum Hybrid (`Ed25519 + ML-DSA-65`) root signing key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncryptedSigningKeyFile {

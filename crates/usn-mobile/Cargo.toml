@@ -1,0 +1,15 @@
+[package]
+name = "usn-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+usn-crypto.workspace = true
+usn-intel.workspace = true
+usn-privacy.workspace = true
