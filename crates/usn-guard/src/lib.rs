@@ -446,12 +446,20 @@ mod tests {
             db_path: Some(db_file.clone()),
             alert_webhook: None,
             deny_debugger_attach: false,
-            duration: Some(Duration::from_millis(1600)),
+            duration: Some(Duration::from_millis(2400)),
         };
 
         let watch_clone = watch_dir.clone();
         let attacker = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(550));
+            // Wait deterministically until guard finishes self-heal and deploys traps (avoids CI race)
+            let manifest = watch_clone.join(".usn_hwn_traps.json");
+            for _ in 0..40 {
+                if manifest.exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            std::thread::sleep(Duration::from_millis(150));
             // 1. Drop PHP webshell
             let _ = fs::write(
                 watch_clone.join("evil.php"),
