@@ -1,13 +1,17 @@
 # Usulnyuk (어슬녘) Claude Plugin
 
-Usulnyuk is an ultra-light, zero-telemetry, offline-first Rust security and AI defense platform built around two complementary engines: **SBK (Saebyeok)** for antivirus, AI-agent firewalling, deterministic YARA rule validation, and strict PII scrubbing, and **HWN (Hwanghon)** for cloaked original-value deception masking and isolated MITRE ATT&CK and OWASP Agentic AI red-team drills.
+Usulnyuk is an ultra-light, zero-telemetry, offline-first Rust security and AI defense platform built around two complementary engines: **SBK (Saebyeok / 새벽)** for antivirus, AI-agent firewalling, deterministic YARA rule validation, and strict PII scrubbing, and **HWN (Hwanghon / 황혼)** for cloaked original-value deception masking and isolated MITRE ATT&CK and OWASP Agentic AI red-team drills.
 
-## Included Capabilities
+## Included Skills (SBK 새벽 + HWN 황혼)
 
-- **Remote Stateless MCP Server (`usulnyuk`)**: Connects over HTTPS (`https://usulnyuk-usn-cli.vercel.app/mcp`) with five read-only, zero-auth inspection tools (`usn_sbk_eval_agent_action`, `usn_intel_verify_yara`, `usn_privacy_scrub`, `usn_hwn_cloak_demo`, `usn_hwn_redteam_run`).
-- **Skills**:
-  - `usulnyuk-security`: Guides prompt-injection and data-exfiltration audits, log anonymization, deception demos, and isolated red-team drills.
-  - `usulnyuk-yara-audit`: Deterministic YARA malware and ransomware rule authoring and safety verification.
+- **`sbk-firewall` (SBK / 새벽)**: Evaluates AI-agent commands and tool proposals for prompt injection, credential exfiltration, and destructive execution risk (`usn_sbk_eval_agent_action`).
+- **`sbk-yara-privacy` (SBK / 새벽)**: Deterministically validates YARA malware and ransomware rules (`usn_intel_verify_yara`) and scrubs sensitive PII, IPs, and tokens from logs (`usn_privacy_scrub`).
+- **`hwn-deception` (HWN / 황혼)**: Demonstrates cloaked original-value masking with watermarked decoys against hijacked AI sessions (`usn_hwn_cloak_demo`) and explains stealth canary defenses.
+- **`hwn-redteam` (HWN / 황혼)**: Runs the isolated 12-scenario MITRE ATT&CK, OWASP Agentic AI, and resilience red-team benchmark (`usn_hwn_redteam_run`).
+
+## Remote Stateless MCP Server
+
+Connects over HTTPS (`https://usulnyuk-usn-cli.vercel.app/mcp`) with five read-only, zero-auth inspection tools.
 
 ## Documentation and Policies
 
