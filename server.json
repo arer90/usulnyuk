@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
   "name": "io.github.arer90/usulnyuk",
   "title": "Usulnyuk (usn) — Ultra-Light Antivirus & AI Defense MCP",
-  "description": "Zero-telemetry 3MB Rust security engine exposing SBK (AV, YARA, PyTorch .pt/.pkl backdoor scan, AI agent firewall) and HWN (randomized canaries, ransomware freeze, 12/12 MITRE+OWASP Red-Team) with strict PII scrubbing.",
+  "description": "Ultra-light 3MB Rust antivirus, AI model/agent firewall, ransomware freeze & Red-Team MCP.",
   "version": "0.1.1",
   "repository": {
     "url": "https://github.com/arer90/usulnyuk",
