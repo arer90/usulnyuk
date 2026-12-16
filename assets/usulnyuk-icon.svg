@@ -1,65 +1,46 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <!-- Subtle flat bright dawn sky gradient (upper-left) -->
+    <!-- Full-bleed flat bright dawn half (upper-left) -->
     <linearGradient id="dawnBg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF"/>
       <stop offset="55%" stop-color="#F8FAFC"/>
       <stop offset="100%" stop-color="#FEF3C7"/>
     </linearGradient>
-    <!-- Flat clean obsidian night (lower-right) -->
+    <!-- Full-bleed flat obsidian black half (lower-right) -->
     <linearGradient id="duskBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#111520"/>
-      <stop offset="100%" stop-color="#05070B"/>
+      <stop offset="0%" stop-color="#111622"/>
+      <stop offset="100%" stop-color="#05070C"/>
     </linearGradient>
-    <!-- Clean flat gold-amber sun gradient -->
+    <!-- Bold radiant amber-gold sun -->
     <linearGradient id="sunFill" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#F59E0B"/>
       <stop offset="100%" stop-color="#D97706"/>
     </linearGradient>
-    <!-- Clean outer metallic platinum ring -->
-    <linearGradient id="ringStroke" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#E2E8F0"/>
-      <stop offset="50%" stop-color="#94A3B8"/>
-      <stop offset="100%" stop-color="#334155"/>
-    </linearGradient>
-    <clipPath id="badgeClip">
-      <circle cx="512" cy="512" r="446"/>
-    </clipPath>
-    <!-- Crescent moon mask: bright full circle minus offset cutout circle -->
+    <!-- Bold platinum-white crescent moon mask centered cleanly in lower-right safe zone -->
     <mask id="moonMask">
       <rect width="1024" height="1024" fill="black"/>
-      <circle cx="654" cy="654" r="96" fill="white"/>
-      <circle cx="696" cy="616" r="82" fill="black"/>
+      <circle cx="694" cy="694" r="142" fill="white"/>
+      <circle cx="754" cy="638" r="122" fill="black"/>
     </mask>
   </defs>
 
-  <!-- Clean transparent-compatible dark outer canvas (for crisp circular crop in GPT Store) -->
-  <rect width="1024" height="1024" fill="#090C12"/>
+  <!-- 100% Full-Bleed 45-Degree Split (works seamlessly in circle, squircle, and square masks!) -->
+  <polygon points="0,0 1024,0 0,1024" fill="url(#dawnBg)"/>
+  <polygon points="1024,0 1024,1024 0,1024" fill="url(#duskBg)"/>
 
-  <!-- Main Circular Emblem clipped cleanly -->
-  <g clip-path="url(#badgeClip)">
-    <!-- Upper-Left 45-deg Half: Bright Dawn -->
-    <polygon points="0,0 1024,0 0,1024" fill="url(#dawnBg)"/>
-    <!-- Lower-Right 45-deg Half: Black Dusk -->
-    <polygon points="1024,0 1024,1024 0,1024" fill="url(#duskBg)"/>
+  <!-- Clean 45-degree twilight seam -->
+  <line x1="0" y1="1024" x2="1024" y2="0" stroke="#CBD5E1" stroke-width="5" stroke-opacity="0.5"/>
 
-    <!-- Crisp 45-degree diagonal split hairline -->
-    <line x1="0" y1="1024" x2="1024" y2="0" stroke="#CBD5E1" stroke-width="6" stroke-opacity="0.65"/>
-
-    <!-- SUN (Upper-Left Dawn Quadrant) — flat clean geometric -->
-    <g>
-      <line x1="438.0" y1="362.0" x2="476.0" y2="362.0" stroke="#D97706" stroke-width="14" stroke-linecap="round"/><line x1="415.7" y1="415.7" x2="442.6" y2="442.6" stroke="#D97706" stroke-width="14" stroke-linecap="round"/><line x1="362.0" y1="438.0" x2="362.0" y2="476.0" stroke="#D97706" stroke-width="14" stroke-linecap="round"/><line x1="308.3" y1="415.7" x2="281.4" y2="442.6" stroke="#D97706" stroke-width="14" stroke-linecap="round"/><line x1="286.0" y1="362.0" x2="248.0" y2="362.0" stroke="#D97706" stroke-width="14" stroke-linecap="round"/><line x1="308.3" y1="308.3" x2="281.4" y2="281.4" stroke="#D97706" stroke-width="14" stroke-linecap="round"/><line x1="362.0" y1="286.0" x2="362.0" y2="248.0" stroke="#D97706" stroke-width="14" stroke-linecap="round"/><line x1="415.7" y1="308.3" x2="442.6" y2="281.4" stroke="#D97706" stroke-width="14" stroke-linecap="round"/>
-      <circle cx="362" cy="362" r="54" fill="url(#sunFill)"/>
-    </g>
-
-    <!-- MOON + 2 minimal stars (Lower-Right Black Dusk Quadrant) — flat clean platinum-white -->
-    <g>
-      <circle cx="654" cy="654" r="96" fill="#F8FAFC" mask="url(#moonMask)"/>
-      <polygon points="752.0,542.0 755.5,556.5 770.0,560.0 755.5,563.5 752.0,578.0 748.5,563.5 734.0,560.0 748.5,556.5" fill="#E2E8F0"/>
-      <polygon points="564.0,744.0 566.5,753.5 576.0,756.0 566.5,758.5 564.0,768.0 561.5,758.5 552.0,756.0 561.5,753.5" fill="#94A3B8"/>
-    </g>
+  <!-- Bold Sun (Upper-Left Dawn) -->
+  <g>
+    <line x1="422.0" y1="318.0" x2="474.0" y2="318.0" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="391.5" y1="391.5" x2="428.3" y2="428.3" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="318.0" y1="422.0" x2="318.0" y2="474.0" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="244.5" y1="391.5" x2="207.7" y2="428.3" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="214.0" y1="318.0" x2="162.0" y2="318.0" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="244.5" y1="244.5" x2="207.7" y2="207.7" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="318.0" y1="214.0" x2="318.0" y2="162.0" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="391.5" y1="244.5" x2="428.3" y2="207.7" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/>
+    <circle cx="318" cy="318" r="76" fill="url(#sunFill)"/>
   </g>
 
-  <!-- Crisp Minimal Circular Border Ring -->
-  <circle cx="512" cy="512" r="448" fill="none" stroke="url(#ringStroke)" stroke-width="10"/>
+  <!-- Bold Crescent Moon + 2 crisp stars (Lower-Right Dusk) -->
+  <g>
+    <circle cx="694" cy="694" r="142" fill="#F8FAFC" mask="url(#moonMask)"/>
+    <polygon points="828.0,534.0 833.3,554.7 854.0,560.0 833.3,565.3 828.0,586.0 822.7,565.3 802.0,560.0 822.7,554.7" fill="#E2E8F0"/>
+    <polygon points="564.0,816.0 567.9,830.1 582.0,834.0 567.9,837.9 564.0,852.0 560.1,837.9 546.0,834.0 560.1,830.1" fill="#94A3B8"/>
+  </g>
 </svg>
