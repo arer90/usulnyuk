@@ -1,0 +1,11 @@
+{
+  "name": "usulnyuk-security",
+  "version": "0.1.0",
+  "description": "Ultra-light 3MB self-defending, self-evolving Rust security engine (SBK antivirus/AI-model/agent firewall + HWN deception/ransomware freeze/12-scenario Red-Team).",
+  "mcpServers": {
+    "usulnyuk": {
+      "command": "usn",
+      "args": ["mcp", "serve", "--scope", "readonly", "--privacy", "strict"]
+    }
+  }
+}

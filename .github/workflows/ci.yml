@@ -1,5 +1,8 @@
 name: Usulnyuk Multi-OS Security CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [ main ]

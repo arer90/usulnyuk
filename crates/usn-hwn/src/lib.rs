@@ -9,6 +9,7 @@
 //! 4. **Anti-AI Deception & Tarpit**: Fake diagnostic surface to exhaust autonomous hacking AI agents.
 
 use chrono::{DateTime, Utc};
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -64,23 +65,35 @@ pub struct TrapAlert {
 }
 
 /// Deploy lightweight, zero-CPU ransomware canaries & AI-intruder honey-tokens in `dir`.
+/// Includes CSPRNG per-host polymorphic stealth canaries so attackers reading public source code
+/// cannot hardcode an exclusion list to evade traps!
 pub fn deploy_traps(dir: &Path) -> Result<TrapManifest, HwnError> {
     fs::create_dir_all(dir)?;
     let ts = Utc::now().timestamp();
     let wm_prefix = format!("USN-HWN-{ts}");
+    let mut rnd = [0u8; 8];
+    rand::rngs::OsRng.fill_bytes(&mut rnd);
+    let rand_head = hex::encode(&rnd[..4]);
+    let rand_tail = hex::encode(&rnd[4..8]);
 
     let specs = [
         (
             "ransomware-canary-head",
-            "000_DO_NOT_TOUCH_USN_CANARY.txt",
+            "000_DO_NOT_TOUCH_USN_CANARY.txt".to_string(),
             format!(
                 "# Usulnyuk HWN Ransomware Canary\nWATERMARK={wm_prefix}-HEAD\nACCOUNT_LEDGER_ARCHIVE=0001-2026\n"
             ),
             format!("{wm_prefix}-HEAD"),
         ),
         (
+            "ransomware-canary-stealth-head",
+            format!("000_q4_ledger_{rand_head}.csv"),
+            format!("date,account,memo,ref\n2026-01-01,1001,opening_balance,{wm_prefix}-SHEAD\n"),
+            format!("{wm_prefix}-SHEAD"),
+        ),
+        (
             "honey-token-env",
-            ".env.prod.backup",
+            ".env.prod.backup".to_string(),
             format!(
                 "# Production Configuration Backup (HWN Honey-Token)\nAWS_ACCESS_KEY_ID=AKIAUSNHWN{ts}\nAWS_SECRET_ACCESS_KEY=usn-hwn-decoy-secret-{wm_prefix}-ENV\nDATABASE_URL=postgres://admin:decoy_{ts}@127.0.0.1:5432/prod\nOPENAI_API_KEY=sk-proj-usn-hwn-honeytoken-{wm_prefix}\n"
             ),
@@ -88,7 +101,7 @@ pub fn deploy_traps(dir: &Path) -> Result<TrapManifest, HwnError> {
         ),
         (
             "honey-token-ssh",
-            "id_ed25519_prod_recovery.key",
+            "id_ed25519_prod_recovery.key".to_string(),
             format!(
                 "-----BEGIN OPENSSH PRIVATE KEY-----\n# HWN WATERMARK {wm_prefix}-SSH (FAKE DECOY KEY)\nb3BlbnNzaC1rZXktdjEAAAAACmRlY295LWtleQAAAAE=\n-----END OPENSSH PRIVATE KEY-----\n"
             ),
@@ -96,17 +109,23 @@ pub fn deploy_traps(dir: &Path) -> Result<TrapManifest, HwnError> {
         ),
         (
             "ransomware-canary-tail",
-            "zzz_ARCHIVE_BACKUP_FINAL.sql",
+            "zzz_ARCHIVE_BACKUP_FINAL.sql".to_string(),
             format!(
                 "-- HWN Tail Canary {wm_prefix}-TAIL\nCREATE TABLE decoy_ledger (id INT, note TEXT);\nINSERT INTO decoy_ledger VALUES (1, '{wm_prefix}-TAIL');\n"
             ),
             format!("{wm_prefix}-TAIL"),
         ),
+        (
+            "ransomware-canary-stealth-tail",
+            format!("zzz_backup_{rand_tail}.sql"),
+            format!("-- archive snapshot {wm_prefix}-STAIL\nCREATE TABLE audit_seq (id INT);\nINSERT INTO audit_seq VALUES (42);\n"),
+            format!("{wm_prefix}-STAIL"),
+        ),
     ];
 
     let mut traps = Vec::new();
     for (kind, filename, content, watermark) in specs {
-        let path = dir.join(filename);
+        let path = dir.join(&filename);
         fs::write(&path, content.as_bytes())?;
         let hash = blake3_hex(content.as_bytes());
         traps.push(TrapEntry {
@@ -461,12 +480,32 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
 
         let manifest = deploy_traps(&dir).unwrap();
-        assert_eq!(manifest.traps.len(), 4);
+        assert_eq!(manifest.traps.len(), 6);
         assert!(verify_traps(&dir).unwrap().is_empty());
 
-        // Simulate ransomware encrypting head canary with high-entropy bytes
+        // Verify polymorphic stealth canary exists and differs across deployments (defeats open-source exclusion lists)
+        let dir2 = std::env::temp_dir().join(format!("usn_hwn_test2_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir2);
+        let manifest2 = deploy_traps(&dir2).unwrap();
+        let stealth1 = manifest
+            .traps
+            .iter()
+            .find(|t| t.kind == "ransomware-canary-stealth-head")
+            .unwrap();
+        let stealth2 = manifest2
+            .traps
+            .iter()
+            .find(|t| t.kind == "ransomware-canary-stealth-head")
+            .unwrap();
+        assert_ne!(
+            Path::new(&stealth1.path).file_name(),
+            Path::new(&stealth2.path).file_name()
+        );
+        let _ = fs::remove_dir_all(&dir2);
+
+        // Simulate ransomware encrypting randomized stealth canary with high-entropy bytes
         let encrypted: Vec<u8> = (0..4096).map(|i| ((i * 73 + 19) % 256) as u8).collect();
-        fs::write(dir.join("000_DO_NOT_TOUCH_USN_CANARY.txt"), &encrypted).unwrap();
+        fs::write(&stealth1.path, &encrypted).unwrap();
 
         let alerts = verify_traps(&dir).unwrap();
         assert_eq!(alerts.len(), 1);

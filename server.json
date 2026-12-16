@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "name": "io.usulnyuk/usn",
+  "title": "Usulnyuk (usn) — Ultra-Light Security & AI Defense MCP",
+  "description": "Self-defending, zero-telemetry Rust security engine exposing SBK (AV, YARA, PyTorch .pt/.pkl backdoor scan, AI agent firewall) and HWN (canaries, ransomware freeze, 12/12 MITRE+OWASP Red-Team) with strict PII scrubbing.",
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "usn",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        { "type": "positional", "value": "mcp" },
+        { "type": "positional", "value": "serve" },
+        { "type": "named", "name": "--scope", "value": "readonly" },
+        { "type": "named", "name": "--privacy", "value": "strict" }
+      ]
+    }
+  ]
+}

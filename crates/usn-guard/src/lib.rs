@@ -13,6 +13,7 @@
 use chrono::{DateTime, Utc};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -113,8 +114,14 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
     }
 
     fs::create_dir_all(&cfg.watch_dir)?;
+    let mut dynamic_trap_names: HashSet<String> = HashSet::new();
     if cfg.deploy_hwn_traps {
-        let _ = deploy_traps(&cfg.watch_dir)?;
+        let manifest = deploy_traps(&cfg.watch_dir)?;
+        for t in manifest.traps {
+            if let Some(name) = Path::new(&t.path).file_name().and_then(|s| s.to_str()) {
+                dynamic_trap_names.insert(name.to_string());
+            }
+        }
     }
 
     // Set up OS-native real-time filesystem watcher
@@ -167,6 +174,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
                     handle_fs_event(
                         &cfg,
                         db_conn.as_ref(),
+                        &dynamic_trap_names,
                         &path,
                         &scanner,
                         &mut ransom_detector,
@@ -268,6 +276,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
 fn handle_fs_event(
     cfg: &GuardConfig,
     db: Option<&UsnDatabase>,
+    dynamic_trap_names: &HashSet<String>,
     path: &Path,
     scanner: &SbkScanner,
     ransom_detector: &mut RansomwareDetector,
@@ -283,8 +292,9 @@ fn handle_fs_event(
         return;
     }
 
-    // Immediate HWN Canary check on touched decoy files
-    if fname.contains("USN_CANARY")
+    // Immediate HWN Canary check on touched decoy files (supports CSPRNG randomized stealth traps!)
+    if dynamic_trap_names.contains(fname)
+        || fname.contains("USN_CANARY")
         || fname == ".env.prod.backup"
         || fname == "id_ed25519_prod_recovery.key"
         || fname == "zzz_ARCHIVE_BACKUP_FINAL.sql"

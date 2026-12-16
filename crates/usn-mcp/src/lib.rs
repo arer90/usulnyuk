@@ -136,16 +136,28 @@ pub fn handle_jsonrpc_line_with_privacy(
     }
 }
 
+fn tool_annotations(title: &str, read_only: bool, destructive: bool, idempotent: bool) -> Value {
+    json!({
+        "title": title,
+        "readOnlyHint": read_only,
+        "destructiveHint": destructive,
+        "idempotentHint": idempotent,
+        "openWorldHint": false
+    })
+}
+
 fn list_tools(scope: McpScope) -> Vec<Value> {
     let mut tools = vec![
         json!({
             "name": "usn_governor_status",
             "description": "Assess system CPU/RAM/Game/AI-training workload and Zero-Interference execution budget.",
+            "annotations": tool_annotations("Governor Workload Status", true, false, true),
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
             "name": "usn_sbk_scan",
             "description": "Run SBK (Saebyeok) antivirus, webshell, and AI Pickle model backdoor scan on a directory.",
+            "annotations": tool_annotations("SBK Directory & AI Model Scan", true, false, true),
             "inputSchema": {
                 "type": "object",
                 "properties": { "path": { "type": "string" } },
@@ -155,11 +167,13 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         json!({
             "name": "usn_sbk_audit_processes",
             "description": "Run SBK behavioral invariant audit on live processes (detects server->shell RCE & /tmp exec).",
+            "annotations": tool_annotations("SBK Live Process Audit", true, false, true),
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
             "name": "usn_sbk_eval_agent_action",
             "description": "Evaluate whether an AI agent tool/command risks secret exfiltration or destructive execution.",
+            "annotations": tool_annotations("SBK AI Agent Firewall Check", true, false, true),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -172,6 +186,7 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         json!({
             "name": "usn_vuln_audit",
             "description": "Run offline CVE & server/AI exposure audit on a project directory.",
+            "annotations": tool_annotations("Offline CVE & Exposure Audit", true, false, true),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -184,11 +199,13 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         json!({
             "name": "usn_storage_health",
             "description": "Collect non-destructive SMART/NVMe disk health telemetry.",
+            "annotations": tool_annotations("SMART / NVMe Disk Health", true, false, true),
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
             "name": "usn_hwn_verify_traps",
             "description": "Verify HWN (Hwanghon) canary & watermarked honey-token traps in a directory.",
+            "annotations": tool_annotations("HWN Verify Canary Traps", true, false, true),
             "inputSchema": {
                 "type": "object",
                 "properties": { "dir": { "type": "string" } },
@@ -198,11 +215,13 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         json!({
             "name": "usn_selfprotect_status",
             "description": "Check Usulnyuk self-protection hardening (core-dump lock, exe BLAKE3 self-identity).",
+            "annotations": tool_annotations("Self-Protection Hardening Status", true, false, true),
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
             "name": "usn_db_stats",
             "description": "Query embedded SQLite DB stats (threat hashes, CVEs, scan cache, incidents, DB size).",
+            "annotations": tool_annotations("Embedded DB Statistics", true, false, true),
             "inputSchema": {
                 "type": "object",
                 "properties": { "db_path": { "type": "string" } },
@@ -212,6 +231,7 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         json!({
             "name": "usn_db_search_cve",
             "description": "Search offline CVE advisories inside the embedded SQLite database.",
+            "annotations": tool_annotations("Search Offline CVE DB", true, false, true),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -224,6 +244,7 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         json!({
             "name": "usn_db_recent_incidents",
             "description": "List recent persisted SBK/HWN/Self-Protect incidents from embedded SQLite DB.",
+            "annotations": tool_annotations("Recent Security Incidents", true, false, true),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -238,7 +259,8 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
     if scope.allows_operator() {
         tools.push(json!({
             "name": "usn_hwn_deploy_traps",
-            "description": "[operator] Deploy HWN canary & honey-token traps in a directory.",
+            "description": "[operator] Deploy HWN canary & randomized stealth honey-token traps in a directory.",
+            "annotations": tool_annotations("HWN Deploy Canary Traps", false, false, false),
             "inputSchema": {
                 "type": "object",
                 "properties": { "dir": { "type": "string" } },
@@ -248,6 +270,7 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         tools.push(json!({
             "name": "usn_hwn_freeze_pid",
             "description": "[operator] Immediately SIGSTOP-freeze a suspected ransomware/intruder PID.",
+            "annotations": tool_annotations("HWN Freeze Process (SIGSTOP)", false, true, false),
             "inputSchema": {
                 "type": "object",
                 "properties": { "pid": { "type": "integer" } },
@@ -257,6 +280,7 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         tools.push(json!({
             "name": "usn_hwn_resume_pid",
             "description": "[operator] Resume a SIGSTOP-frozen PID after confirming false positive.",
+            "annotations": tool_annotations("HWN Resume Process (SIGCONT)", false, false, true),
             "inputSchema": {
                 "type": "object",
                 "properties": { "pid": { "type": "integer" } },
@@ -266,6 +290,7 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         tools.push(json!({
             "name": "usn_storage_protect",
             "description": "[operator] Generate Reed-Solomon + BLAKE3 self-healing parity for a critical file.",
+            "annotations": tool_annotations("Generate Bad-Sector Parity", false, false, true),
             "inputSchema": {
                 "type": "object",
                 "properties": { "path": { "type": "string" } },
@@ -275,6 +300,7 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         tools.push(json!({
             "name": "usn_hwn_redteam_run",
             "description": "[operator] Run HWN (Hwanghon) safe sandboxed MITRE ATT&CK + OWASP Agentic AI Purple-Team drill and return Scorecard.",
+            "annotations": tool_annotations("HWN Sandboxed Red-Team Drill", true, false, true),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -291,6 +317,7 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         tools.push(json!({
             "name": "usn_storage_heal",
             "description": "[recovery] Verify and byte-exact self-heal a corrupted file using Reed-Solomon parity.",
+            "annotations": tool_annotations("Self-Heal Corrupted File", false, true, true),
             "inputSchema": {
                 "type": "object",
                 "properties": { "path": { "type": "string" } },
@@ -300,6 +327,7 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
         tools.push(json!({
             "name": "usn_selfprotect_heal_anchor",
             "description": "[recovery] Verify and self-heal Usulnyuk binary/config from its PQC-signed WORM Golden Anchor.",
+            "annotations": tool_annotations("Self-Heal from PQC Anchor", false, true, true),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -777,5 +805,23 @@ mod tests {
 
         drop(slowloris);
         srv.join().unwrap();
+    }
+
+    #[test]
+    fn all_mcp_tools_carry_official_directory_annotations() {
+        let resp = handle_jsonrpc_line(
+            r#"{"jsonrpc":"2.0","id":99,"method":"tools/list","params":{}}"#,
+            McpScope::Recovery,
+        )
+        .unwrap();
+        let tools = resp["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 18);
+        for t in tools {
+            let ann = t.get("annotations").expect("annotations required for official MCP directories");
+            assert!(ann["title"].as_str().is_some_and(|s| !s.is_empty()));
+            assert!(ann["readOnlyHint"].is_boolean());
+            assert!(ann["destructiveHint"].is_boolean());
+            assert_eq!(ann["openWorldHint"].as_bool(), Some(false));
+        }
     }
 }
