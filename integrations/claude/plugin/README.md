@@ -1,21 +1,14 @@
-# Usulnyuk (어슬녘) Claude Plugin
+# Usulnyuk (어슬녘)
 
-Usulnyuk is an ultra-light, zero-telemetry, offline-first Rust security and AI defense platform built around two complementary engines: **SBK (Saebyeok / 새벽)** for antivirus, AI-agent firewalling, deterministic YARA rule validation, and strict PII scrubbing, and **HWN (Hwanghon / 황혼)** for cloaked original-value deception masking and isolated MITRE ATT&CK and OWASP Agentic AI red-team drills.
+Usulnyuk is an ultra-light, zero-telemetry security and AI defense toolkit organized around two complementary engines: **SBK (Saebyeok / 새벽)** for AI-agent firewalling, deterministic YARA rule validation, and strict PII scrubbing, and **HWN (Hwanghon / 황혼)** for cloaked original-value deception masking and isolated resilience red-team benchmarks.
 
-## Included Skills (SBK 새벽 + HWN 황혼)
+## Capabilities
 
-- **`sbk-firewall` (SBK / 새벽)**: Evaluates proposed AI-agent tool actions for prompt injection, sensitive data exfiltration, and destructive execution risk (`usn_sbk_eval_agent_action`).
-- **`sbk-yara-privacy` (SBK / 새벽)**: Deterministically validates YARA malware and ransomware rules (`usn_intel_verify_yara`) and scrubs sensitive PII, IP addresses, and access keys from logs (`usn_privacy_scrub`).
-- **`hwn-deception` (HWN / 황혼)**: Demonstrates cloaked original-value masking with watermarked decoys against hijacked AI sessions (`usn_hwn_cloak_demo`) and explains stealth canary defenses.
-- **`hwn-redteam` (HWN / 황혼)**: Runs the isolated 12-scenario MITRE ATT&CK, OWASP Agentic AI, and resilience red-team benchmark (`usn_hwn_redteam_run`).
+- **SBK Firewall (`sbk-firewall`)**: Evaluates proposed AI-agent tool actions for prompt injection, sensitive data exfiltration, and destructive execution risk.
+- **SBK YARA and Privacy (`sbk-yara-privacy`)**: Validates YARA malware and ransomware rules for syntax and false-positive safety, and scrubs sensitive PII and IP addresses from diagnostic logs.
+- **HWN Deception (`hwn-deception`)**: Demonstrates cloaked original-value masking with watermarked decoys against hijacked AI sessions and explains stealth canary defenses.
+- **HWN Red-Team (`hwn-redteam`)**: Provides an isolated 12-scenario MITRE ATT&CK, OWASP Agentic AI, and resilience security scorecard.
 
-## Remote Stateless MCP Server
+## License
 
-Connects over HTTPS with five read-only, zero-auth inspection tools (`usn_sbk_eval_agent_action`, `usn_intel_verify_yara`, `usn_privacy_scrub`, `usn_hwn_cloak_demo`, `usn_hwn_redteam_run`).
-
-## Documentation and Policies
-
-- [Project Documentation](https://github.com/arer90/usulnyuk)
-- [Support and Issue Tracker](https://github.com/arer90/usulnyuk/issues)
-- [Privacy Policy](https://github.com/arer90/usulnyuk/blob/main/PRIVACY.md)
-- License: Apache-2.0
+Licensed under the Apache License, Version 2.0.
