@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "usulnyuk": {
+      "type": "http",
+      "url": "https://usulnyuk-usn-cli.vercel.app/mcp"
+    }
+  }
+}
