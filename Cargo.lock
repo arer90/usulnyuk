@@ -1447,6 +1447,7 @@ dependencies = [
  "chrono",
  "clap",
  "hex",
+ "rand",
  "serde",
  "serde_json",
  "usn-backup",

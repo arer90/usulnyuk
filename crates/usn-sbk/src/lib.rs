@@ -268,14 +268,18 @@ impl SbkScanner {
     /// Parallel directory scan respecting Zero-Interference thread limit.
     pub fn scan_directory(&self, root: &Path, max_threads: usize) -> ScanReport {
         let start = std::time::Instant::now();
+        let skip_rust_target = root.join("Cargo.toml").is_file();
         let files: Vec<PathBuf> = WalkDir::new(root)
             .into_iter()
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_file())
             .filter(|e| {
-                // Skip build artifacts and .git for speed
-                let s = e.path().to_string_lossy();
-                !s.contains("/target/") && !s.contains("/.git/") && !s.ends_with(".usn.fec")
+                let rel = e.path().strip_prefix(root).unwrap_or(e.path());
+                let rel_str = rel.to_string_lossy();
+                let in_git = rel.components().any(|c| c.as_os_str() == ".git");
+                let in_rust_target =
+                    skip_rust_target && rel.components().any(|c| c.as_os_str() == "target");
+                !in_git && !in_rust_target && !rel_str.ends_with(".usn.fec")
             })
             .map(|e| e.into_path())
             .collect();
@@ -316,13 +320,18 @@ impl SbkScanner {
         db: &UsnDatabase,
     ) -> ScanReport {
         let start = std::time::Instant::now();
+        let skip_rust_target = root.join("Cargo.toml").is_file();
         let all_files: Vec<PathBuf> = WalkDir::new(root)
             .into_iter()
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_file())
             .filter(|e| {
-                let s = e.path().to_string_lossy();
-                !s.contains("/target/") && !s.contains("/.git/") && !s.ends_with(".usn.fec")
+                let rel = e.path().strip_prefix(root).unwrap_or(e.path());
+                let rel_str = rel.to_string_lossy();
+                let in_git = rel.components().any(|c| c.as_os_str() == ".git");
+                let in_rust_target =
+                    skip_rust_target && rel.components().any(|c| c.as_os_str() == "target");
+                !in_git && !in_rust_target && !rel_str.ends_with(".usn.fec")
             })
             .map(|e| e.into_path())
             .collect();

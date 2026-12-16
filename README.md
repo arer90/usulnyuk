@@ -1,83 +1,145 @@
 # Usulnyuk (`usn`) · 어슬녘
 
-Ultra-light, self-defending, self-evolving Rust security engine for **servers**, **developers**, **AI hosts**, and **everyday users**.
+Ultra-light, self-defending, offline-first Rust antivirus and security engine built for **servers**, **developers**, **AI hosts**, and **everyday users**.  
+Licensed under **Apache-2.0** — free for personal and commercial use.
 
-> **3.2 MB** single binary · **~12 MB** RAM · **0.0%** idle CPU · **Zero** external DB/runtime · **100%** offline-capable
+- **Single Binary**: ~3.3 MB (macOS) / ~4.0 MB (Windows) / ~4.8 MB (static Linux `musl`)
+- **Zero Bloat**: ~11–14 MB idle RAM, `0.0%` idle CPU, zero external DB or runtime servers
+- **Zero Telemetry**: 100% local execution; automatic PII/IP/key scrubbing (`usn-privacy`) when AI/MCP is enabled
+- **Zero Interference**: Automatically yields CPU/disk I/O during gaming, AI model training, and server peaks
 
 ---
 
-## Architecture
+## Core Capabilities
 
-```mermaid
-flowchart LR
-    SP["Self-Protect<br/>PQC Anchor · WORM · mlock"] --> CORE
-    subgraph CORE["usn Single Binary (3.2 MB)"]
-        direction TB
-        SBK["SBK · 새벽 (Defense)<br/>AV · YARA · Pickle .pt · Agent Firewall"]
-        HWN["HWN · 황혼 (Deception & Red-Team)<br/>Canary · SIGSTOP Freeze · Masking · 12 Drills"]
-        GOV["Governor<br/>Game / AI Training / Peak Auto-Yield"]
-    end
-    CORE --> HEAL["Storage & Backup<br/>Bad-Sector Reed-Solomon · WORM"]
-    CORE --> EVO["Self-Evolving Loop<br/>Offline .usnpack / AI Rule Gate"]
+1. **Self-Protection First (`usn sp`)**: Post-Quantum (`Ed25519 + ML-DSA-65`) pinned-key self-attestation, OS WORM immutable locking (`UF_IMMUTABLE` / `FS_IMMUTABLE_FL`), Reed-Solomon Golden Anchor self-healing, `mlock` + guard-page secret vault, `RLIMIT_CORE=0`, and `systemd`/`launchd` watchdogs.
+2. **SBK · Saebyeok (`usn sbk`) — Antivirus, Quarantine & AI Defense**:
+   - Fast BLAKE3 hash matching, pure-Rust `.yar` YARA engine, webshell/miner/prompt-injection detection, and raw + ZIP-DEFLATE PyTorch `.pt`/`.pkl` Pickle RCE scanning.
+   - **Encrypted Quarantine & 1-Click Rollback**: Isolates detected malware into AES-256-GCM encrypted boxes (`--quarantine`) and restores false positives losslessly (`usn sbk rollback`).
+   - Live process behavioral audit (`memfd:`/`(deleted)` fileless exec, server→shell RCE) and AI Agent/MCP firewall.
+3. **HWN · Hwanghon (`usn hwn`) — Deception, Ransomware Freeze & Built-in Red-Team**:
+   - Host-unique CSPRNG randomized stealth canaries & watermarked honey-tokens.
+   - Zero-day ransomware Shannon-entropy + write-burst `SIGSTOP` freezer (validates real `.safetensors`/`.gguf` headers to block extension spoofing without disrupting AI training).
+   - Cloaked Original Value Masking Vault + kernel-verified `SO_PEERCRED`/`LOCAL_PEERPID` secret broker.
+   - Built-in safe sandboxed 12-scenario MITRE ATT&CK + OWASP Agentic AI Red-Team drill (`usn hwn redteam run`).
+4. **Adaptive Crypto, Bad-Sector Self-Healing & WORM Backup (`usn crypto`, `usn storage`, `usn backup`)**:
+   - Light (`ASCON-128a`, `XChaCha20-Poly1305`, `BLAKE3`) → Standard (`AES-256-GCM`, `Argon2id`) → NIST PQC Hybrid (`ML-KEM-768`, `ML-DSA-65`, `SLH-DSA`).
+   - Reed-Solomon SIMD parity (`USNFEC01`) healing up to 25% destroyed sectors, plus deduplicated PQC-signed WORM backups and `.usnbak` air-gap bundles.
+5. **Lightweight Updates & Optional AI/MCP (`usn intel`, `usn mcp`, `usn dashboard`, `usn setup-ai`)**:
+   - Threat intelligence stays **outside** the core binary in compact, PQC-signed `.usndb`/`.usnpack` bundles (hashes, CVEs, `.yar` rules — never raw malware samples).
+   - AI-proposed YARA rules must pass deterministic syntax + zero-false-positive verification (`usn intel verify-rule`) before adoption.
+
+---
+
+## Project Tree
+
+```text
+usulnyuk/
+├── Cargo.toml                  # Workspace manifest (Apache-2.0, hybrid size/SIMD release profile)
+├── LICENSE                     # Apache License 2.0
+├── NOTICE                      # Attribution & trademark notice
+├── TRADEMARK.md                # Official binary & anti-impersonation policy
+├── SECURITY.md                 # Security policy & vulnerability disclosure
+├── PRIVACY.md                  # Zero-telemetry privacy policy
+├── gemini-extension.json       # Root manifest for Gemini CLI Extension Gallery
+├── server.json                 # Official MCP Registry manifest
+├── crates/
+│   ├── usn-cli/                # Single `usn` CLI, 4-role auto-launcher, `usn top` TUI, `setup-ai`
+│   ├── usn-sbk/                # SBK (새벽): AV, YARA, Pickle/ZIP `.pt` scanner, quarantine/rollback, agent firewall
+│   ├── usn-hwn/                # HWN (황혼): randomized canaries, SIGSTOP freezer, cloaking broker, 12-drill red-team
+│   ├── usn-selfprotect/        # PQC pinned attestation, WORM immutable lock, Golden Anchor self-healing
+│   ├── usn-guard/              # Real-time daemon, Linux fanotify pre-exec hook, opt-in scrubbed alert webhooks
+│   ├── usn-intel/              # Pure-Rust `.yar` engine, MalwareBazaar/OSV feed compiler, `.usnpack`, AI rule gate
+│   ├── usn-db/                 # Embedded zero-server SQLite WAL DB (hashes, CVEs, scan cache, incidents)
+│   ├── usn-crypto/             # Light (ASCON/XChaCha20) -> Standard (AES-GCM) -> NIST PQC (FIPS 203/204/205)
+│   ├── usn-storage/            # SMART/NVMe health telemetry & SIMD Reed-Solomon bad-sector self-healing
+│   ├── usn-backup/             # Deduplicated, PQC-signed, WORM-locked 3-2-1 & air-gap `.usnbak` vault
+│   ├── usn-vuln/               # Offline CVE (`Cargo.lock`/`requirements.txt`/`package-lock.json`) & port auditor
+│   ├── usn-governor/           # Zero-Interference workload governor (Game / AI Training / Server Peak)
+│   ├── usn-lowlevel/           # Runtime CPU ISA auto-opt, OS CPU/IO priority syscalls, `mlock`/guard pages
+│   ├── usn-privacy/            # Zero-telemetry audit & PII/IP/PEM/token scrubber
+│   ├── usn-mcp/                # Built-in Rust MCP server (`stdio` + hardened HTTP, official tool annotations)
+│   ├── usn-dashboard/          # Embedded web console (~10 KB HTML, SSE live feed, OpenAPI 3.1, `/mcp`)
+│   └── usn-mobile/             # C-ABI/FFI core library for Android & iOS companion shields
+├── rules/                      # Custom `.yar` YARA rules (e.g., `custom_ai_server.yar`)
+├── scenarios/                  # Online MITRE ATT&CK + OWASP Agentic AI Red-Team catalog
+├── integrations/               # Ready-to-use configs for Claude, Gemini, ChatGPT Actions, MCP, SKILL.md
+├── config/                     # Hermes Agent MCP configuration template
+├── deploy/                     # Static Linux `musl` Dockerfile, build & server installer scripts
+├── ebpf/                       # Linux eBPF LSM reference enforcement hook (`usulnyuk_lsm.bpf.c`)
+├── mobile/                     # Android Kotlin VPN & iOS Swift DNS Proxy FFI adapters
+└── .github/workflows/          # Multi-OS CI (`ci.yml`) & SLSA-attested release pipeline (`release.yml`)
 ```
 
 ---
 
-## 1-Command Modes (Pick Your Role)
+## Quickstart
 
-| Mode | Command | Who It's For | What Runs Automatically |
-|---|---|---|---|
-| **Easy** | `usn start --open-ui` | Non-experts / Desktop | Auto-init DB + real-time guard + traffic-light web UI |
-| **Dev** | `usn dev` | Developers | Workspace AV/YARA/CVE/Pickle scan + live guard + UI |
-| **Server** | `usn server` | Linux/macOS Servers | Headless `enforce` guard + PQC Golden Anchor + watchdog unit |
-| **AI** | `usn ai --link-ai` | AI/ML & Agent Hosts | ML model scan + 12/12 OWASP AI drill + safe MCP/OpenAPI console |
+### 1. One-Command Role Modes
 
-> Add `--check-only` to any mode for a fast one-shot audit, or `--link-ai` to auto-connect only installed AI apps in safe `readonly + strict` mode.
-
----
-
-## Keyword Map
-
-| Keyword | Meaning | Common Commands |
+| Mode | Command | What Runs Automatically |
 |---|---|---|
-| **`start` / `easy`** | Non-expert 1-click shield | `usn start --open-ui` |
-| **`dev`** | Developer project & code guard | `usn dev`, `usn vuln audit .` |
-| **`server`** | Headless server enforce mode | `usn server`, `usn top` |
-| **`ai`** | AI/ML & Agentic defense mode | `usn ai --link-ai`, `usn setup-ai --detected-only` |
-| **`sbk` (새벽)** | Blue Team defense & recovery | `usn sbk scan .`, `usn sbk processes`, `usn sbk agent-guard` |
-| **`hwn` (황혼)** | Deception, freeze & Red-Team | `usn hwn deploy-traps`, `usn hwn redteam run` |
-| **`sp`** | Self-protection & anti-tamper | `usn sp status`, `usn sp anchor-seal`, `usn sp lock` |
-| **`storage` / `backup`** | Bad-sector heal & WORM backup | `usn storage protect/heal`, `usn backup create/restore` |
-| **`intel`** | Offline `.usnpack` & AI rule gate | `usn intel apply-pack`, `usn intel verify-rule` |
-| **`top` / `dashboard`** | Live TUI & local web console | `usn top`, `usn dashboard --privacy strict` |
+| **Easy** | `usn start --open-ui` | Auto-init DB, real-time guard, traffic-light local web UI |
+| **Dev** | `usn dev` | Project AV/YARA/CVE/Pickle scan + real-time guard + UI |
+| **Server** | `usn server` | Headless `enforce` guard + PQC Golden Anchor + `systemd`/`launchd` watchdog |
+| **AI Host** | `usn ai --link-ai` | ML model scan + 12/12 OWASP AI drill + safe MCP/OpenAPI console |
 
----
+Add `--check-only` for a one-shot audit, or `--watch <path>` to target a specific directory.
 
-## Self-Evolving Loop (Offline-First + Safe AI)
+### 2. Antivirus Scan, Encrypted Quarantine & 1-Click Rollback
 
-```mermaid
-flowchart LR
-    A["Guard / Scan"] --> B["PrivacyScrubber<br/>Zero-Telemetry"]
-    B --> C1["Offline .usnpack<br/>PQC Pinned-Key"]
-    B --> C2["Optional AI<br/>Claude · Gemini · ChatGPT · Ollama"]
-    C1 --> G["verify-rule (0 FP)<br/>+ 12/12 Red-Team Gate"]
-    C2 --> G
-    G --> D["Atomic Update"]
+```bash
+# Initialize local SQLite DB (zero external DB server)
+usn db init --path ~/.usulnyuk/usulnyuk.db
+
+# Scan only (AV + YARA + PyTorch .pt/.pkl + incremental cache)
+usn sbk scan ./downloads --db ~/.usulnyuk/usulnyuk.db
+
+# Scan and automatically encrypt & quarantine every detected threat
+usn sbk scan ./downloads --db ~/.usulnyuk/usulnyuk.db --quarantine ~/.usulnyuk/quarantine
+
+# Inspect quarantined items and restore a false positive losslessly
+usn sbk list-quarantine --vault ~/.usulnyuk/quarantine
+usn sbk rollback --vault ~/.usulnyuk/quarantine --id <quarantine-id>
 ```
 
-- **No AI / No Internet**: 100% autonomous; updates via PQC-signed `.usnpack` (`usn intel apply-pack --pinned-key`).
-- **With AI / Internet**: Always loopback/SSH/Tailscale + `--scope readonly --privacy strict`; AI rules must pass `usn intel verify-rule`.
+### 3. Staying Up to Date (Binary & Threat Intelligence)
+
+1. **Engine Binary Updates**: Download the latest official release from GitHub Releases and verify integrity:
+   ```bash
+   sha256sum -c SHA256SUMS.txt
+   gh attestation verify usn-* --owner arer90
+   ```
+2. **Threat DB & YARA Rule Updates (Online or Air-Gap)**:
+   - Compile public feeds (MalwareBazaar CSV / OSV CVE JSON) + your own private `.yar` rules into a compact PQC-signed `.usnpack`:
+     ```bash
+     usn intel compile-feed --db ./feed.db --threat-csv ./bazaar.csv --osv-json ./osv.json --out ./daily.usndb --signing-key ./root.key.json
+     usn intel export-pack --db ./feed.db --yara-dir ./private_rules --out ./2026_12.usnpack --signing-key ./root.key.json
+     ```
+   - Apply verified updates safely to any PC or offline server (pinned key + zero-FP rule validation):
+     ```bash
+     usn intel apply-pack --pack ./2026_12.usnpack --db ~/.usulnyuk/usulnyuk.db --yara-out-dir ~/.usulnyuk/rules --pinned-key ./root.pub.json
+     ```
+   - Validate any AI-proposed YARA rule before accepting it:
+     ```bash
+     usn intel verify-rule ./proposed.yar
+     ```
+
+### 4. Real-Time Monitoring & Optional AI/MCP Integration
+
+```bash
+usn top --db ~/.usulnyuk/usulnyuk.db                           # Headless SSH terminal monitor
+usn dashboard --db ~/.usulnyuk/usulnyuk.db --privacy strict    # Local web UI + SSE + OpenAPI 3.1
+usn setup-ai --target all --detected-only --scope readonly --privacy strict
+```
 
 ---
 
-## Build & Verify Official Releases
+## Build from Source
+
 ```bash
 cargo build --release --bin usn
 cargo test --workspace
-
-# Verify official GitHub Release binary (anti-impersonation)
-sha256sum -c SHA256SUMS.txt
-gh attestation verify usn-* --owner arer90
 ```
 
 See [SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md), and [TRADEMARK.md](TRADEMARK.md).

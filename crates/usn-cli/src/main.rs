@@ -329,6 +329,30 @@ enum SbkCmd {
         /// Optional directory of custom `.yar`/`.yara` rules to load in addition to built-in rules
         #[arg(long)]
         yara_dir: Option<PathBuf>,
+        /// Optional quarantine vault directory: automatically encrypt & isolate every detected threat
+        #[arg(long)]
+        quarantine: Option<PathBuf>,
+    },
+    /// Encrypt and isolate a single malicious file into the SBK quarantine vault (removes live file)
+    Quarantine {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long, default_value = "./.usn_quarantine")]
+        vault: PathBuf,
+        #[arg(long, default_value = "manual-quarantine")]
+        reason: String,
+    },
+    /// List quarantined threat files and their 1-click rollback IDs
+    ListQuarantine {
+        #[arg(long, default_value = "./.usn_quarantine")]
+        vault: PathBuf,
+    },
+    /// 1-Click lossless rollback of a quarantined file (false-positive recovery)
+    Rollback {
+        #[arg(long, default_value = "./.usn_quarantine")]
+        vault: PathBuf,
+        #[arg(long)]
+        id: String,
     },
     /// Audit live running processes for behavioral hacking invariants (server->shell, /tmp exec)
     Processes,
@@ -828,7 +852,12 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&rep)?);
         }
         Commands::Sbk { cmd } => match cmd {
-            SbkCmd::Scan { path, db, yara_dir } => {
+            SbkCmd::Scan {
+                path,
+                db,
+                yara_dir,
+                quarantine,
+            } => {
                 let mut gov = WorkloadGovernor::new();
                 let budget = gov.assess();
                 let mut scanner = SbkScanner::new();
@@ -841,7 +870,74 @@ fn main() -> Result<()> {
                 } else {
                     scanner.scan_directory(&path, budget.max_worker_threads)
                 };
-                println!("{}", serde_json::to_string_pretty(&report)?);
+
+                if let Some(q_dir) = quarantine {
+                    let key = load_or_create_quarantine_key(&q_dir)?;
+                    let vault = QuarantineVault::open(&q_dir, key, CryptoTier::StandardAes)?;
+                    let mut quarantined = Vec::new();
+                    let mut seen = std::collections::HashSet::new();
+                    for det in &report.detections {
+                        if seen.insert(det.target.clone()) {
+                            let target_p = PathBuf::from(&det.target);
+                            if target_p.is_file() {
+                                if let Ok(rec) = vault.quarantine_file(&target_p, &det.rule_id) {
+                                    quarantined.push(rec);
+                                }
+                            }
+                        }
+                    }
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "scan": report,
+                            "quarantined_count": quarantined.len(),
+                            "quarantined": quarantined
+                        }))?
+                    );
+                } else {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                }
+            }
+            SbkCmd::Quarantine {
+                file,
+                vault,
+                reason,
+            } => {
+                let key = load_or_create_quarantine_key(&vault)?;
+                let qv = QuarantineVault::open(&vault, key, CryptoTier::StandardAes)?;
+                let rec = qv.quarantine_file(&file, &reason)?;
+                println!("{}", serde_json::to_string_pretty(&rec)?);
+            }
+            SbkCmd::ListQuarantine { vault } => {
+                let mut items = Vec::new();
+                if vault.is_dir() {
+                    for entry in fs::read_dir(&vault)?.flatten() {
+                        let p = entry.path();
+                        if p.file_name()
+                            .and_then(|s| s.to_str())
+                            .is_some_and(|n| n.ends_with(".meta.json"))
+                        {
+                            if let Ok(raw) = fs::read_to_string(&p) {
+                                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                                    items.push(v);
+                                }
+                            }
+                        }
+                    }
+                }
+                println!("{}", serde_json::to_string_pretty(&items)?);
+            }
+            SbkCmd::Rollback { vault, id } => {
+                let key = load_or_create_quarantine_key(&vault)?;
+                let qv = QuarantineVault::open(&vault, key, CryptoTier::StandardAes)?;
+                let restored = qv.restore_item(&id)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "restored_id": id,
+                        "restored_path": restored.display().to_string()
+                    }))?
+                );
             }
             SbkCmd::Processes => {
                 let findings = audit_running_processes();
@@ -1555,6 +1651,30 @@ fn build_launch_options(
         alert_webhook: args.alert_webhook,
         home_override: None,
     }
+}
+
+fn load_or_create_quarantine_key(vault_dir: &std::path::Path) -> Result<[u8; 32]> {
+    use rand::RngCore;
+    fs::create_dir_all(vault_dir)?;
+    let key_file = vault_dir.join(".vault.key");
+    if key_file.exists() {
+        let raw = fs::read(&key_file)?;
+        if raw.len() == 32 {
+            let mut key = [0u8; 32];
+            key.copy_from_slice(&raw);
+            return Ok(key);
+        }
+        anyhow::bail!("Corrupted quarantine key file at {}", key_file.display());
+    }
+    let mut key = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut key);
+    fs::write(&key_file, key)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600));
+    }
+    Ok(key)
 }
 
 fn read_secret_passphrase(

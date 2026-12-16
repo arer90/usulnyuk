@@ -15,6 +15,7 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 hex.workspace = true
+rand.workspace = true
 usn-crypto.workspace = true
 usn-lowlevel.workspace = true
 usn-privacy.workspace = true
