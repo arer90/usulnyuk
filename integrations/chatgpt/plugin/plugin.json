@@ -1,0 +1,56 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "usulnyuk",
+  "version": "0.1.1",
+  "description": "Ultra-light Rust security & AI defense toolkit: SBK AI-agent firewall, deterministic YARA validator, strict PII/secret scrubber, HWN deception masking, and 12-scenario MITRE/OWASP red-team drill.",
+  "author": {
+    "name": "arer90",
+    "url": "https://github.com/arer90/usulnyuk"
+  },
+  "homepage": "https://github.com/arer90/usulnyuk",
+  "repository": "https://github.com/arer90/usulnyuk",
+  "license": "Apache-2.0",
+  "keywords": [
+    "security",
+    "antivirus",
+    "ai-firewall",
+    "yara",
+    "ransomware",
+    "deception",
+    "pii-scrubbing",
+    "red-team",
+    "rust",
+    "mcp"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Usulnyuk",
+        "shortDescription": "AI firewall & YARA security",
+        "longDescription": "Usulnyuk (usn, 어슬녘) is an ultra-light, zero-telemetry, offline-first Rust security platform combining SBK (Saebyeok: antivirus, AI-agent firewall, YARA validation, PII/secret scrubbing) and HWN (Hwanghon: cloaked original-value deception and MITRE ATT&CK / OWASP Agentic AI red-team drills). Connect directly to the stateless read-only MCP engine for instant security audits, or install the ~3.3 MB local CLI binary for full offline endpoint and server defense.",
+        "developerName": "arer90",
+        "category": "Productivity",
+        "capabilities": [
+          "Evaluate AI agent shell/tool commands for RCE, prompt injection, and secret exfiltration",
+          "Deterministically validate YARA malware rules for syntax and false-positive safety",
+          "Scrub usernames, IPs, emails, PEM keys, and API tokens from logs before sharing",
+          "Demonstrate HWN cloaked original-value deception masking against hijacked agents",
+          "Run isolated 12-scenario MITRE ATT&CK and OWASP Agentic AI red-team drills"
+        ],
+        "websiteURL": "https://github.com/arer90/usulnyuk",
+        "supportURL": "https://github.com/arer90/usulnyuk/issues",
+        "privacyPolicyURL": "https://github.com/arer90/usulnyuk/blob/main/PRIVACY.md",
+        "termsOfServiceURL": "https://github.com/arer90/usulnyuk/blob/main/LICENSE",
+        "defaultPrompt": [
+          "Audit this AI agent shell command for prompt injection or secret exfiltration risk.",
+          "Validate this YARA rule and flag any syntax errors or broad false-positive strings.",
+          "Scrub all PII, IP addresses, and API keys from this incident log snippet."
+        ],
+        "brandColor": "#0A0A0C",
+        "brandColorDark": "#FFFFFF",
+        "composerIcon": "./assets/icon.png",
+        "logo": "./assets/logo.png"
+      }
+    }
+  }
+}
