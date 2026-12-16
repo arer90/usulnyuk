@@ -70,8 +70,14 @@ flowchart LR
 
 ---
 
-## Build & Verify
+## Build & Verify Official Releases
 ```bash
 cargo build --release --bin usn
 cargo test --workspace
+
+# Verify official GitHub Release binary (anti-impersonation)
+sha256sum -c SHA256SUMS.txt
+gh attestation verify usn-* --owner arer90
 ```
+
+See [SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md), and [TRADEMARK.md](TRADEMARK.md).
