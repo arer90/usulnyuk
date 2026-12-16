@@ -4,18 +4,18 @@ Usulnyuk is an ultra-light, zero-telemetry, offline-first Rust security and AI d
 
 ## Included Skills (SBK 새벽 + HWN 황혼)
 
-- **`sbk-firewall` (SBK / 새벽)**: Evaluates AI-agent commands and tool proposals for prompt injection, credential exfiltration, and destructive execution risk (`usn_sbk_eval_agent_action`).
-- **`sbk-yara-privacy` (SBK / 새벽)**: Deterministically validates YARA malware and ransomware rules (`usn_intel_verify_yara`) and scrubs sensitive PII, IPs, and tokens from logs (`usn_privacy_scrub`).
+- **`sbk-firewall` (SBK / 새벽)**: Evaluates proposed AI-agent tool actions for prompt injection, sensitive data exfiltration, and destructive execution risk (`usn_sbk_eval_agent_action`).
+- **`sbk-yara-privacy` (SBK / 새벽)**: Deterministically validates YARA malware and ransomware rules (`usn_intel_verify_yara`) and scrubs sensitive PII, IP addresses, and access keys from logs (`usn_privacy_scrub`).
 - **`hwn-deception` (HWN / 황혼)**: Demonstrates cloaked original-value masking with watermarked decoys against hijacked AI sessions (`usn_hwn_cloak_demo`) and explains stealth canary defenses.
 - **`hwn-redteam` (HWN / 황혼)**: Runs the isolated 12-scenario MITRE ATT&CK, OWASP Agentic AI, and resilience red-team benchmark (`usn_hwn_redteam_run`).
 
 ## Remote Stateless MCP Server
 
-Connects over HTTPS (`https://usulnyuk-usn-cli.vercel.app/mcp`) with five read-only, zero-auth inspection tools.
+Connects over HTTPS with five read-only, zero-auth inspection tools (`usn_sbk_eval_agent_action`, `usn_intel_verify_yara`, `usn_privacy_scrub`, `usn_hwn_cloak_demo`, `usn_hwn_redteam_run`).
 
 ## Documentation and Policies
 
-- Project Home and Local Installation Guide: https://github.com/arer90/usulnyuk
-- Support and Issue Tracker: https://github.com/arer90/usulnyuk/issues
-- Privacy Policy: https://github.com/arer90/usulnyuk/blob/main/PRIVACY.md
+- [Project Documentation](https://github.com/arer90/usulnyuk)
+- [Support and Issue Tracker](https://github.com/arer90/usulnyuk/issues)
+- [Privacy Policy](https://github.com/arer90/usulnyuk/blob/main/PRIVACY.md)
 - License: Apache-2.0
