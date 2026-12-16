@@ -1,27 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <rect width="1024" height="1024" fill="#0A0A0C"/>
-  <line x1="273.0" y1="751.0" x2="404.5" y2="619.5" stroke="#FFFFFF" stroke-width="10.5" stroke-linecap="round"/>
-  <line x1="619.5" y1="404.5" x2="751.0" y2="273.0" stroke="#FFFFFF" stroke-width="10.5" stroke-linecap="round"/>
-  <path d="M 404.5,619.5 A 152,152 0 0,1 619.5,404.5" fill="none" stroke="#FFFFFF" stroke-width="10.5" stroke-linecap="round"/>
-  <path d="M 619.48,404.52 A 152.00,152.00 0 0,1 404.52,619.48 A 178.27,178.27 0 0,0 619.48,404.52 Z" fill="none" stroke="#FFFFFF" stroke-width="10.5" stroke-linejoin="round"/>
+  <!-- 45° Dawn/Dusk Boundary Line -->
+  <line x1="267.3" y1="756.7" x2="756.7" y2="267.3" stroke="#FFFFFF" stroke-width="10.5" stroke-linecap="round"/>
+  <!-- Upper-Left Rising Sun Semicircle (Dawn) -->
+  <path d="M 415.8,608.2 A 136,136 0 0,1 608.2,415.8" fill="none" stroke="#FFFFFF" stroke-width="10.5" stroke-linecap="round"/>
+  <!-- Alternating Long & Short Sun Rays -->
   <g>
-    <line x1="355.1" y1="611.9" x2="299.5" y2="647.4" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
-    <line x1="334.1" y1="566.4" x2="198.3" y2="607.9" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
-    <line x1="326.1" y1="516.9" x2="260.1" y2="518.6" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
-    <line x1="331.5" y1="467.0" x2="193.7" y2="432.6" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
-    <line x1="350.1" y1="420.4" x2="292.7" y2="387.9" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
-    <line x1="380.5" y1="380.5" x2="280.1" y2="280.1" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
-    <line x1="420.4" y1="350.1" x2="387.9" y2="292.7" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
-    <line x1="467.0" y1="331.5" x2="432.6" y2="193.7" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
-    <line x1="516.9" y1="326.1" x2="518.6" y2="260.1" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
-    <line x1="566.4" y1="334.1" x2="607.9" y2="198.3" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
-    <line x1="611.9" y1="355.1" x2="647.4" y2="299.5" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <line x1="366.5" y1="596.0" x2="292.0" y2="639.0" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <line x1="349.7" y1="555.5" x2="183.6" y2="600.0" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <line x1="344.0" y1="512.0" x2="258.0" y2="512.0" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <line x1="349.7" y1="468.5" x2="183.6" y2="424.0" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <line x1="366.5" y1="428.0" x2="292.0" y2="385.0" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <line x1="393.2" y1="393.2" x2="271.6" y2="271.6" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <line x1="428.0" y1="366.5" x2="385.0" y2="292.0" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <line x1="468.5" y1="349.7" x2="424.0" y2="183.6" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <line x1="512.0" y1="344.0" x2="512.0" y2="258.0" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <line x1="555.5" y1="349.7" x2="600.0" y2="183.6" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <line x1="596.0" y1="366.5" x2="639.0" y2="292.0" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
   </g>
+  <!-- Opposite Full 235° Crescent Moon (Dusk — exact reference silhouette!) -->
+  <path d="M 624.22,449.06 A 134.00,134.00 0 1,1 449.06,624.22 A 123.95,123.95 0 1,0 624.22,449.06 Z" fill="none" stroke="#FFFFFF" stroke-width="10.5" stroke-linejoin="round"/>
+  <!-- 7 Crisp 6-Point Stars Along the Exact Continuation of the Sun-Ray Outer Arc -->
   <g>
-    <polygon points="813.9,353.8 820.8,371.9 839.9,368.8 827.7,383.8 839.9,398.8 820.8,395.8 813.9,413.8 807.0,395.8 787.9,398.8 800.1,383.8 787.9,368.8 807.0,371.9" fill="none" stroke="#FFFFFF" stroke-width="5.8" stroke-linejoin="miter" stroke-miterlimit="6"/>
-    <polygon points="834.0,544.6 840.9,562.6 860.0,559.6 847.8,574.6 860.0,589.6 840.9,586.5 834.0,604.6 827.1,586.5 808.0,589.6 820.2,574.6 808.0,559.6 827.1,562.6" fill="none" stroke="#FFFFFF" stroke-width="5.8" stroke-linejoin="miter" stroke-miterlimit="6"/>
-    <polygon points="743.9,713.9 750.8,732.0 769.9,728.9 757.7,743.9 769.9,758.9 750.8,755.9 743.9,773.9 737.0,755.9 718.0,758.9 730.1,743.9 718.0,728.9 737.0,732.0" fill="none" stroke="#FFFFFF" stroke-width="5.8" stroke-linejoin="miter" stroke-miterlimit="6"/>
-    <polygon points="574.6,804.0 581.5,822.0 600.6,819.0 588.4,834.0 600.6,849.0 581.5,845.9 574.6,864.0 567.7,845.9 548.6,849.0 560.8,834.0 548.6,819.0 567.7,822.0" fill="none" stroke="#FFFFFF" stroke-width="5.8" stroke-linejoin="miter" stroke-miterlimit="6"/>
-    <polygon points="383.8,783.9 390.7,802.0 409.8,798.9 397.6,813.9 409.8,828.9 390.7,825.9 383.8,843.9 376.9,825.9 357.9,828.9 370.0,813.9 357.9,798.9 376.9,802.0" fill="none" stroke="#FFFFFF" stroke-width="5.8" stroke-linejoin="miter" stroke-miterlimit="6"/>
+    <polygon points="814.9,332.6 820.7,347.7 836.6,345.1 826.4,357.6 836.6,370.1 820.7,367.6 814.9,382.6 809.2,367.6 793.3,370.1 803.4,357.6 793.3,345.1 809.2,347.7" fill="none" stroke="#FFFFFF" stroke-width="5.2" stroke-linejoin="miter" stroke-miterlimit="6"/>
+    <polygon points="851.5,469.2 857.3,484.2 873.2,481.7 863.0,494.2 873.2,506.7 857.3,504.2 851.5,519.2 845.8,504.2 829.9,506.7 840.0,494.2 829.9,481.7 845.8,484.2" fill="none" stroke="#FFFFFF" stroke-width="5.2" stroke-linejoin="miter" stroke-miterlimit="6"/>
+    <polygon points="829.4,608.8 835.2,623.9 851.1,621.3 840.9,633.8 851.1,646.3 835.2,643.8 829.4,658.8 823.7,643.8 807.8,646.3 817.9,633.8 807.8,621.3 823.7,623.9" fill="none" stroke="#FFFFFF" stroke-width="5.2" stroke-linejoin="miter" stroke-miterlimit="6"/>
+    <polygon points="752.4,727.4 758.2,742.5 774.1,739.9 763.9,752.4 774.1,764.9 758.2,762.4 752.4,777.4 746.7,762.4 730.8,764.9 740.9,752.4 730.8,739.9 746.7,742.5" fill="none" stroke="#FFFFFF" stroke-width="5.2" stroke-linejoin="miter" stroke-miterlimit="6"/>
+    <polygon points="633.8,804.4 639.6,819.5 655.5,816.9 645.3,829.4 655.5,841.9 639.6,839.4 633.8,854.4 628.1,839.4 612.2,841.9 622.3,829.4 612.2,816.9 628.1,819.5" fill="none" stroke="#FFFFFF" stroke-width="5.2" stroke-linejoin="miter" stroke-miterlimit="6"/>
+    <polygon points="494.2,826.5 500.0,841.6 515.9,839.0 505.7,851.5 515.9,864.0 500.0,861.5 494.2,876.5 488.5,861.5 472.6,864.0 482.7,851.5 472.6,839.0 488.5,841.6" fill="none" stroke="#FFFFFF" stroke-width="5.2" stroke-linejoin="miter" stroke-miterlimit="6"/>
+    <polygon points="357.6,789.9 363.4,805.0 379.3,802.4 369.1,814.9 379.3,827.4 363.4,824.9 357.6,839.9 351.9,824.9 336.0,827.4 346.1,814.9 336.0,802.4 351.9,805.0" fill="none" stroke="#FFFFFF" stroke-width="5.2" stroke-linejoin="miter" stroke-miterlimit="6"/>
   </g>
 </svg>
