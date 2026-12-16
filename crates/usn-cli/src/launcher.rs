@@ -327,6 +327,7 @@ pub fn run_profile(opts: LaunchOptions) -> anyhow::Result<LaunchReport> {
                     privacy: PrivacyMode::StrictAnonymous,
                     mcp_scope: McpScope::Readonly,
                     allow_non_loopback: false,
+                    public_demo: false,
                     db_path: Some(dash_db),
                     incident_log: Some(dash_log),
                 });

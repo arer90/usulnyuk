@@ -306,6 +306,9 @@ enum Commands {
         scope: ScopeArg,
         #[arg(long)]
         allow_non_loopback: bool,
+        /// Hardened stateless mode for public ChatGPT GPT Store / Cloud Run hosting (blocks host FS/DB/MCP access)
+        #[arg(long)]
+        public_demo: bool,
         /// Optional embedded SQLite DB path to stream live incidents over SSE
         #[arg(long)]
         db: Option<PathBuf>,
@@ -1609,9 +1612,16 @@ fn main() -> Result<()> {
             privacy,
             scope,
             allow_non_loopback,
+            public_demo,
             db,
             incident_log,
         } => {
+            let resolved_bind = if public_demo && bind == "127.0.0.1:8788" {
+                let port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_string());
+                format!("0.0.0.0:{port}")
+            } else {
+                bind
+            };
             let resolved_token = token
                 .or_else(|| std::env::var("USN_MCP_TOKEN").ok())
                 .filter(|t| !t.trim().is_empty());
@@ -1621,11 +1631,12 @@ fn main() -> Result<()> {
                 ScopeArg::Recovery => McpScope::Recovery,
             };
             serve_dashboard(DashboardConfig {
-                bind_addr: bind,
+                bind_addr: resolved_bind,
                 bearer_token: resolved_token,
                 privacy: privacy.into(),
                 mcp_scope: s,
                 allow_non_loopback,
+                public_demo,
                 db_path: db,
                 incident_log,
             })?;

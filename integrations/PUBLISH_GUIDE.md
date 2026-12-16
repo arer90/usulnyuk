@@ -35,12 +35,21 @@ All manifests and metadata in this public repository (`arer90/usulnyuk`) are pre
 
 ---
 
-## 3. ChatGPT (Custom GPT Store & OpenAI Apps)
-1. Open ChatGPT → **Explore GPTs → Create → Configure**.
-2. **Name**: `Usulnyuk (usn) — AI & Server Security Copilot`
-3. **Privacy Policy URL**: `https://github.com/arer90/usulnyuk/blob/main/PRIVACY.md`
-4. **Actions → Import from URL**:
-   ```text
-   https://raw.githubusercontent.com/arer90/usulnyuk/main/integrations/chatgpt/openapi_actions.json
+## 3. ChatGPT (Public GPT Store & OpenAI Apps)
+
+For **Public GPT Store** publishing, **never** expose host filesystem scanning (`usn dashboard` default). Use the hardened stateless `--public-demo` container (`deploy/Dockerfile.public-api`), which blocks all host FS/DB routes (`403 Forbidden`) and runs in a ~5 MB `FROM scratch` non-root container:
+
+1. **Deploy Free-Tier Public HTTPS API** (e.g., Google Cloud Run — 2M free req/mo, automatic HTTPS):
+   ```bash
+   cp deploy/Dockerfile.public-api Dockerfile
+   gcloud run deploy usulnyuk-public-api --source . --region asia-northeast3 --allow-unauthenticated
+   # -> Copy the printed https://usulnyuk-public-api-xxxx.a.run.app URL
    ```
-5. Replace `servers[0].url` with your HTTPS tunnel URL (Cloudflare Tunnel / Tailscale Funnel / Cloud Run) running `usn dashboard --privacy strict`, set **Authentication = Bearer**, and publish (either **Only me** or **Public GPT Store**).
+   *(Or connect `arer90/usulnyuk` to Render.com / Fly.io pointing at `deploy/Dockerfile.public-api`.)*
+2. Open **https://chatgpt.com/gpts/editor → Configure**:
+   - **Name**: `Usulnyuk (usn) — AI & Server Security Copilot`
+   - **Description**: `Ultra-light Rust security copilot: checks AI agent commands for hacking/exfiltration, validates YARA rules (0 false positives), scrubs PII/API keys, and runs 12-scenario MITRE + OWASP AI drills.`
+   - **Privacy Policy**: `https://github.com/arer90/usulnyuk/blob/main/PRIVACY.md`
+   - **Actions → Import from URL**: `https://<YOUR-CLOUD-RUN-URL>/openapi.json` (or `integrations/chatgpt/openapi_public_gpt.json` with your URL)
+   - **Authentication**: `None` (stateless public tools; zero user data stored)
+3. Click **Create → Everyone (GPT Store)**!
