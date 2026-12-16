@@ -1,13 +1,18 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
-  "name": "io.usulnyuk/usn",
-  "title": "Usulnyuk (usn) — Ultra-Light Security & AI Defense MCP",
-  "description": "Self-defending, zero-telemetry Rust security engine exposing SBK (AV, YARA, PyTorch .pt/.pkl backdoor scan, AI agent firewall) and HWN (canaries, ransomware freeze, 12/12 MITRE+OWASP Red-Team) with strict PII scrubbing.",
-  "version": "0.1.0",
+  "name": "io.github.arer90/usulnyuk",
+  "title": "Usulnyuk (usn) — Ultra-Light Antivirus & AI Defense MCP",
+  "description": "Zero-telemetry 3MB Rust security engine exposing SBK (AV, YARA, PyTorch .pt/.pkl backdoor scan, AI agent firewall) and HWN (randomized canaries, ransomware freeze, 12/12 MITRE+OWASP Red-Team) with strict PII scrubbing.",
+  "version": "0.1.1",
+  "repository": {
+    "url": "https://github.com/arer90/usulnyuk",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/arer90/usulnyuk",
   "packages": [
     {
-      "registryType": "oci",
-      "identifier": "usn",
+      "registryType": "mcpb",
+      "identifier": "https://github.com/arer90/usulnyuk/releases/download/v0.1.1/usn-macos-aarch64",
       "transport": {
         "type": "stdio"
       },

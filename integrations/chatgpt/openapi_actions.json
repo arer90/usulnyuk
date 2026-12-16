@@ -2,8 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Usulnyuk (usn) Security Actions for ChatGPT Custom GPTs & OpenAI Agents",
-    "version": "0.1.0",
-    "description": "Connect ChatGPT Custom GPT Actions or OpenAI Agents SDK to a private Usulnyuk instance (`usn dashboard --privacy strict`). Always expose over HTTPS + Bearer token (Cloudflare Tunnel / Tailscale Funnel / mTLS reverse proxy)."
+    "version": "0.1.1",
+    "termsOfService": "https://github.com/arer90/usulnyuk/blob/main/TRADEMARK.md",
+    "description": "Connect ChatGPT Custom GPT Actions or OpenAI Agents SDK to your private Usulnyuk instance (`usn dashboard --privacy strict`). Privacy Policy: https://github.com/arer90/usulnyuk/blob/main/PRIVACY.md — Always expose over HTTPS + Bearer token (Cloudflare Tunnel / Tailscale Funnel / mTLS reverse proxy)."
   },
   "servers": [
     {
