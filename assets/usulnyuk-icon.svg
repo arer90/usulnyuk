@@ -1,46 +1,112 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <!-- Full-bleed flat bright dawn half (upper-left) -->
-    <linearGradient id="dawnBg" x1="0%" y1="0%" x2="100%" y2="100%">
+    <!-- Deep obsidian-twilight outer canvas -->
+    <radialGradient id="outerBg" cx="44%" cy="44%" r="68%">
+      <stop offset="0%" stop-color="#1E1B3A"/>
+      <stop offset="56%" stop-color="#0B0F1D"/>
+      <stop offset="100%" stop-color="#05070E"/>
+    </radialGradient>
+
+    <!-- Seamless 45° Diagonal Dawn-to-Dusk Sky/Sun/Twilight Gradient across the entire disc! -->
+    <linearGradient id="discTwilight" gradientUnits="userSpaceOnUse" x1="210" y1="210" x2="814" y2="814">
+      <!-- Upper-Left: Radiant Dawn Sun (새벽 태양) -->
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="55%" stop-color="#F8FAFC"/>
-      <stop offset="100%" stop-color="#FEF3C7"/>
+      <stop offset="22%" stop-color="#FEF9C3"/>
+      <stop offset="40%" stop-color="#FBBF24"/>
+      <!-- Center 45° Boundary: Seamless Dawn & Dusk Twilight Glow (어슬녘 경계) -->
+      <stop offset="47%" stop-color="#FB7185"/>
+      <stop offset="52%" stop-color="#9333EA"/>
+      <stop offset="59%" stop-color="#312E81"/>
+      <!-- Lower-Right: Deep Starry Night (황혼 밤하늘) -->
+      <stop offset="70%" stop-color="#0F1429"/>
+      <stop offset="100%" stop-color="#05070E"/>
     </linearGradient>
-    <!-- Full-bleed flat obsidian black half (lower-right) -->
-    <linearGradient id="duskBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#111622"/>
-      <stop offset="100%" stop-color="#05070C"/>
+
+    <radialGradient id="sunCoreGlow" cx="34%" cy="34%" r="48%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="55%" stop-color="#FEF08A" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="sunRayGrad" gradientUnits="userSpaceOnUse" x1="120" y1="120" x2="540" y2="540">
+      <stop offset="0%" stop-color="#FEF9C3"/>
+      <stop offset="55%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#F97316"/>
     </linearGradient>
-    <!-- Bold radiant amber-gold sun -->
-    <linearGradient id="sunFill" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F59E0B"/>
-      <stop offset="100%" stop-color="#D97706"/>
+
+    <linearGradient id="moonGrad" gradientUnits="userSpaceOnUse" x1="360" y1="840" x2="840" y2="360">
+      <stop offset="0%" stop-color="#E2E8F0"/>
+      <stop offset="50%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
     </linearGradient>
-    <!-- Bold platinum-white crescent moon mask centered cleanly in lower-right safe zone -->
-    <mask id="moonMask">
+
+    <linearGradient id="rimGrad" gradientUnits="userSpaceOnUse" x1="160" y1="160" x2="864" y2="864">
+      <stop offset="0%" stop-color="#FEF9C3"/>
+      <stop offset="45%" stop-color="#FB923C"/>
+      <stop offset="58%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+
+    <linearGradient id="seamHighlight" gradientUnits="userSpaceOnUse" x1="220" y1="804" x2="804" y2="220">
+      <stop offset="0%" stop-color="#FDE68A" stop-opacity="0.2"/>
+      <stop offset="30%" stop-color="#FDA4AF" stop-opacity="0.9"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="70%" stop-color="#C084FC" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.2"/>
+    </linearGradient>
+
+    <filter id="softGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="10" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+
+    <clipPath id="mainDisc">
+      <circle cx="512" cy="512" r="392"/>
+    </clipPath>
+    <clipPath id="lowerRightHalf">
+      <polygon points="1024,0 1024,1024 0,1024"/>
+    </clipPath>
+
+    <!-- Moon crescent hugging the exact lower-right curve of the circle (r=384) -->
+    <mask id="crescentArcMask">
       <rect width="1024" height="1024" fill="black"/>
-      <circle cx="694" cy="694" r="142" fill="white"/>
-      <circle cx="754" cy="638" r="122" fill="black"/>
+      <circle cx="512" cy="512" r="384" fill="white"/>
+      <circle cx="430" cy="430" r="364" fill="black"/>
     </mask>
   </defs>
 
-  <!-- 100% Full-Bleed 45-Degree Split (works seamlessly in circle, squircle, and square masks!) -->
-  <polygon points="0,0 1024,0 0,1024" fill="url(#dawnBg)"/>
-  <polygon points="1024,0 1024,1024 0,1024" fill="url(#duskBg)"/>
+  <!-- Full Square Background -->
+  <rect width="1024" height="1024" fill="url(#outerBg)"/>
 
-  <!-- Clean 45-degree twilight seam -->
-  <line x1="0" y1="1024" x2="1024" y2="0" stroke="#CBD5E1" stroke-width="5" stroke-opacity="0.5"/>
+  <!-- Tapered Solar Rays strictly inside circular avatar safe zone (max r=486 < 512) -->
+  <g><polygon points="171.8,737.4 113.9,790.8 183.8,754.6" fill="url(#sunRayGrad)" fill-opacity="0.95"/><polygon points="126.4,645.4 81.6,668.6 130.8,657.7" fill="url(#sunRayGrad)" fill-opacity="0.72"/><polygon points="104.6,537.1 27.8,554.4 106.5,558.0" fill="url(#sunRayGrad)" fill-opacity="0.95"/><polygon points="111.3,434.8 61.0,432.5 109.1,447.6" fill="url(#sunRayGrad)" fill-opacity="0.72"/><polygon points="146.7,330.1 71.5,306.6 137.8,349.1" fill="url(#sunRayGrad)" fill-opacity="0.95"/><polygon points="203.6,244.8 161.2,217.6 195.3,254.7" fill="url(#sunRayGrad)" fill-opacity="0.72"/><polygon points="286.6,171.8 233.2,113.9 269.4,183.8" fill="url(#sunRayGrad)" fill-opacity="0.95"/><polygon points="378.6,126.4 355.4,81.6 366.3,130.8" fill="url(#sunRayGrad)" fill-opacity="0.72"/><polygon points="486.9,104.6 469.6,27.8 466.0,106.5" fill="url(#sunRayGrad)" fill-opacity="0.95"/><polygon points="589.2,111.3 591.5,61.0 576.4,109.1" fill="url(#sunRayGrad)" fill-opacity="0.72"/><polygon points="693.9,146.7 717.4,71.5 674.9,137.8" fill="url(#sunRayGrad)" fill-opacity="0.95"/></g>
 
-  <!-- Bold Sun (Upper-Left Dawn) -->
-  <g>
-    <line x1="422.0" y1="318.0" x2="474.0" y2="318.0" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="391.5" y1="391.5" x2="428.3" y2="428.3" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="318.0" y1="422.0" x2="318.0" y2="474.0" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="244.5" y1="391.5" x2="207.7" y2="428.3" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="214.0" y1="318.0" x2="162.0" y2="318.0" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="244.5" y1="244.5" x2="207.7" y2="207.7" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="318.0" y1="214.0" x2="318.0" y2="162.0" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/><line x1="391.5" y1="244.5" x2="428.3" y2="207.7" stroke="#EA8C1E" stroke-width="22" stroke-linecap="round"/>
-    <circle cx="318" cy="318" r="76" fill="url(#sunFill)"/>
+  <!-- Main Circular Emblem (r=392) -->
+  <g clip-path="url(#mainDisc)">
+    <!-- Seamless Dawn Sun -> Coral/Violet Twilight Boundary -> Deep Night -->
+    <circle cx="512" cy="512" r="392" fill="url(#discTwilight)"/>
+    <circle cx="512" cy="512" r="392" fill="url(#sunCoreGlow)"/>
+
+    <!-- Lower-Right Night Details: Stars + Crescent Moon hugging the circle edge -->
+    <g clip-path="url(#lowerRightHalf)">
+      <g><polygon points="592.0,568.0 596.4,587.6 616.0,592.0 596.4,596.4 592.0,616.0 587.6,596.4 568.0,592.0 587.6,587.6" fill="#FFFFFF" fill-opacity="0.96"/>
+<polygon points="705.0,495.0 708.2,508.8 722.0,512.0 708.2,515.2 705.0,529.0 701.8,515.2 688.0,512.0 701.8,508.8" fill="#E0E7FF" fill-opacity="0.92"/>
+<polygon points="515.0,696.0 518.0,709.0 531.0,712.0 518.0,715.0 515.0,728.0 512.0,715.0 499.0,712.0 512.0,709.0" fill="#DDD6FE" fill-opacity="0.90"/>
+<polygon points="662.0,664.0 664.1,672.9 673.0,675.0 664.1,677.1 662.0,686.0 659.9,677.1 651.0,675.0 659.9,672.9" fill="#FFFFFF" fill-opacity="0.86"/>
+<circle cx="764" cy="442" r="4.5" fill="#E2E8F0" opacity="0.82"/>
+<circle cx="446" cy="762" r="4.5" fill="#C4B5FD" opacity="0.82"/>
+<circle cx="556" cy="656" r="3.6" fill="#F8FAFC" opacity="0.78"/>
+<circle cx="638" cy="542" r="3.2" fill="#A5B4FC" opacity="0.78"/>
+<circle cx="722" cy="596" r="3.5" fill="#FFFFFF" opacity="0.74"/>
+<circle cx="600" cy="744" r="3.5" fill="#E0E7FF" opacity="0.78"/>
+<circle cx="486" cy="648" r="3.0" fill="#DDD6FE" opacity="0.70"/></g>
+      <circle cx="512" cy="512" r="384" fill="url(#moonGrad)" mask="url(#crescentArcMask)" filter="url(#softGlow)"/>
+    </g>
+
+    <!-- Delicate luminous twilight horizon glint right along the 45° boundary -->
+    <line x1="210" y1="814" x2="814" y2="210" stroke="url(#seamHighlight)" stroke-width="3.5" stroke-linecap="round" filter="url(#softGlow)"/>
   </g>
 
-  <!-- Bold Crescent Moon + 2 crisp stars (Lower-Right Dusk) -->
-  <g>
-    <circle cx="694" cy="694" r="142" fill="#F8FAFC" mask="url(#moonMask)"/>
-    <polygon points="828.0,534.0 833.3,554.7 854.0,560.0 833.3,565.3 828.0,586.0 822.7,565.3 802.0,560.0 822.7,554.7" fill="#E2E8F0"/>
-    <polygon points="564.0,816.0 567.9,830.1 582.0,834.0 567.9,837.9 564.0,852.0 560.1,837.9 546.0,834.0 560.1,830.1" fill="#94A3B8"/>
-  </g>
+  <!-- Crisp Circular Outer Frame unifying Sun & Moon -->
+  <circle cx="512" cy="512" r="394" fill="none" stroke="url(#rimGrad)" stroke-width="6" stroke-opacity="0.9"/>
 </svg>
