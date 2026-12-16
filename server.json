@@ -12,31 +12,11 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/arer90/usulnyuk/releases/download/v0.1.1/usn-macos-aarch64",
-      "fileSha256": "c589c8af9e4264fe1766b8723b4dc53de40c6e8a027d59d6e20fe0603e8c3de1",
+      "identifier": "https://github.com/arer90/usulnyuk/releases/download/v0.1.1/usulnyuk-mcp-macos-aarch64.mcpb",
+      "fileSha256": "7b24ed69fbb1452dc00ab766fd18bccb0344ddd6ff83dd7971aa70093f5e0793",
       "transport": {
         "type": "stdio"
-      },
-      "packageArguments": [
-        {
-          "type": "positional",
-          "value": "mcp"
-        },
-        {
-          "type": "positional",
-          "value": "serve"
-        },
-        {
-          "type": "named",
-          "name": "--scope",
-          "value": "readonly"
-        },
-        {
-          "type": "named",
-          "name": "--privacy",
-          "value": "strict"
-        }
-      ]
+      }
     }
   ]
 }
