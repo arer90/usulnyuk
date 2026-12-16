@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "bash scripts/fetch-usn-vercel.sh",
+  "buildCommand": "node scripts/fetch-usn-vercel.mjs",
   "outputDirectory": "public",
   "functions": {
     "api/index.mjs": {
