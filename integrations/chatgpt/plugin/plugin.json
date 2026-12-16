@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "usulnyuk",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Ultra-light Rust security & AI defense toolkit: SBK AI-agent firewall, deterministic YARA validator, strict PII/secret scrubber, HWN deception masking, and 12-scenario MITRE/OWASP red-team drill.",
   "author": {
     "name": "arer90",
