@@ -1,5 +1,6 @@
 # Rust build outputs
-/target/
+/target
+api/bin//
 /dist/
 **/*.rs.bk
 

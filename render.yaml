@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: usulnyuk-public-api
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile.public-api
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8080"
