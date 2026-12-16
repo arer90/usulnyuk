@@ -1,73 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <defs>
-    <!-- Pure deep obsidian base -->
-    <rect id="baseRect" width="1024" height="1024"/>
-    <radialGradient id="obsidianBase" cx="50%" cy="50%" r="68%">
-      <stop offset="0%" stop-color="#0E1320"/>
-      <stop offset="65%" stop-color="#070A12"/>
-      <stop offset="100%" stop-color="#04050A"/>
-    </radialGradient>
+  <!-- Pure Monochrome Pitch-Black Matte Background (100% Black & White Only) -->
+  <rect width="1024" height="1024" fill="#060608"/>
 
-    <!-- Atmospheric DAWN (새벽) sky glow behind upper-left Sun rays only -->
-    <radialGradient id="dawnSky" cx="28%" cy="28%" r="48%">
-      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.40"/>
-      <stop offset="45%" stop-color="#EA580C" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#04050A" stop-opacity="0"/>
-    </radialGradient>
+  <!-- Subtle Fine Tarot Celestial Orbit Ring (pure monochrome silver hairline) -->
+  <circle cx="512" cy="512" r="446" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-opacity="0.16"/>
 
-    <!-- Atmospheric DUSK (황혼) sky glow behind lower-right Moon & 3 Stars only -->
-    <radialGradient id="duskSky" cx="72%" cy="72%" r="50%">
-      <stop offset="0%" stop-color="#7C3AED" stop-opacity="0.42"/>
-      <stop offset="48%" stop-color="#4338CA" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#04050A" stop-opacity="0"/>
-    </radialGradient>
+  <!-- Sleek Alternating Long & Short Tapered Sun Rays (Upper-Left) -->
+  <g><path d="M 298.8,630.7 Q 277.0,646.1 234.9,672.0 Q 278.3,648.5 302.6,637.3 Z" fill="#D4D4D8" fill-opacity="0.78"/><path d="M 274.6,568.6 Q 222.3,587.2 123.7,616.0 Q 223.5,591.8 278.1,581.7 Z" fill="#FFFFFF" fill-opacity="0.98"/><path d="M 268.0,508.2 Q 241.4,510.7 192.0,512.0 Q 241.4,513.3 268.0,515.8 Z" fill="#D4D4D8" fill-opacity="0.78"/><path d="M 278.1,442.3 Q 223.5,432.2 123.7,408.0 Q 222.3,436.8 274.6,455.4 Z" fill="#FFFFFF" fill-opacity="0.98"/><path d="M 302.6,386.7 Q 278.3,375.5 234.9,352.0 Q 277.0,377.9 298.8,393.3 Z" fill="#D4D4D8" fill-opacity="0.78"/><path d="M 344.3,334.7 Q 302.0,298.7 227.7,227.7 Q 298.7,302.0 334.7,344.3 Z" fill="#FFFFFF" fill-opacity="0.98"/><path d="M 393.3,298.8 Q 377.9,277.0 352.0,234.9 Q 375.5,278.3 386.7,302.6 Z" fill="#D4D4D8" fill-opacity="0.78"/><path d="M 455.4,274.6 Q 436.8,222.3 408.0,123.7 Q 432.2,223.5 442.3,278.1 Z" fill="#FFFFFF" fill-opacity="0.98"/><path d="M 515.8,268.0 Q 513.3,241.4 512.0,192.0 Q 510.7,241.4 508.2,268.0 Z" fill="#D4D4D8" fill-opacity="0.78"/><path d="M 581.7,278.1 Q 591.8,223.5 616.0,123.7 Q 587.2,222.3 568.6,274.6 Z" fill="#FFFFFF" fill-opacity="0.98"/><path d="M 637.3,302.6 Q 648.5,278.3 672.0,234.9 Q 646.1,277.0 630.7,298.8 Z" fill="#D4D4D8" fill-opacity="0.78"/></g>
 
-    <filter id="starGlow" x="-40%" y="-40%" width="180%" height="180%">
-      <feGaussianBlur stdDeviation="5" result="b"/>
-      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
+  <!-- Crisp Upper-Left Sun Half-Disc -->
+  <path d="M 345.61,662.39 A 224,224 0 0,1 662.39,345.61 Z" fill="#FFFFFF"/>
 
-    <clipPath id="mainDisc">
-      <circle cx="512" cy="512" r="258"/>
-    </clipPath>
-    <clipPath id="upperLeftHalf">
-      <polygon points="0,0 1024,0 0,1024"/>
-    </clipPath>
-    <clipPath id="lowerRightHalf">
-      <polygon points="1024,0 1024,1024 0,1024"/>
-    </clipPath>
+  <!-- Razor-Sharp Horned Crescent Moon hugging the Lower-Right Circle Arc -->
+  <path d="M 693.22,380.34 A 224,224 0 0,1 380.34,693.22 A 262,262 0 0,0 693.22,380.34 Z" fill="#FFFFFF"/>
 
-    <mask id="crescentArcMask">
-      <rect width="1024" height="1024" fill="black"/>
-      <circle cx="512" cy="512" r="258" fill="white"/>
-      <circle cx="446" cy="446" r="244" fill="black"/>
-    </mask>
-  </defs>
-
-  <!-- Deep Obsidian Sky + Subtle Atmospheric Dawn (Upper-Left) & Dusk (Lower-Right) Glow -->
-  <rect width="1024" height="1024" fill="url(#obsidianBase)"/>
-  <rect width="1024" height="1024" fill="url(#dawnSky)"/>
-  <rect width="1024" height="1024" fill="url(#duskSky)"/>
-
-  <!-- Exactly 3 Emphasized Stars OUTSIDE the lower-right Moon half -->
-  <g><polygon points="794.0,632.0 799.8,662.2 830.0,668.0 799.8,673.8 794.0,704.0 788.2,673.8 758.0,668.0 788.2,662.2" fill="#FFFFFF" fill-opacity="1.0" filter="url(#starGlow)"/>
-<polygon points="666.0,780.0 670.1,799.9 690.0,804.0 670.1,808.1 666.0,828.0 661.9,808.1 642.0,804.0 661.9,799.9" fill="#E0E7FF" fill-opacity="0.95" filter="url(#starGlow)"/>
-<polygon points="838.0,506.0 841.4,522.6 858.0,526.0 841.4,529.4 838.0,546.0 834.6,529.4 818.0,526.0 834.6,522.6" fill="#C7D2FE" fill-opacity="0.92" filter="url(#starGlow)"/></g>
-
-  <!-- Crisp Tapered Sun Rays OUTSIDE the upper-left Sun half -->
-  <g><polygon points="277.5,665.2 222.0,715.0 287.8,680.0" fill="#FFFBEB" fill-opacity="0.96"/><polygon points="240.1,579.2 204.8,594.3 243.0,589.8" fill="#FDE68A" fill-opacity="0.72"/><polygon points="233.8,478.6 159.3,481.1 232.3,496.6" fill="#FFFBEB" fill-opacity="0.96"/><polygon points="260.6,388.7 223.8,377.6 255.9,398.7" fill="#FDE68A" fill-opacity="0.72"/><polygon points="320.4,307.6 261.7,261.7 307.6,320.4" fill="#FFFBEB" fill-opacity="0.96"/><polygon points="398.7,255.9 377.6,223.8 388.7,260.6" fill="#FDE68A" fill-opacity="0.72"/><polygon points="496.6,232.3 481.1,159.3 478.6,233.8" fill="#FFFBEB" fill-opacity="0.96"/><polygon points="589.8,243.0 594.3,204.8 579.2,240.1" fill="#FDE68A" fill-opacity="0.72"/><polygon points="680.0,287.8 715.0,222.0 665.2,277.5" fill="#FFFBEB" fill-opacity="0.96"/></g>
-
-  <!-- Compact Clean Monochrome Central Circle (Sun = Pure Warm-White, Moon = Pure Cool-Platinum) -->
-  <g clip-path="url(#mainDisc)">
-    <g clip-path="url(#upperLeftHalf)">
-      <circle cx="512" cy="512" r="258" fill="#FFFDF7"/>
-    </g>
-    <g clip-path="url(#lowerRightHalf)">
-      <circle cx="512" cy="512" r="258" fill="#070910"/>
-      <circle cx="512" cy="512" r="258" fill="#F1F5F9" mask="url(#crescentArcMask)"/>
-    </g>
-  </g>
-
-  <!-- Surgical 45° Negative-Space Cut cleanly separating Sun & Moon -->
-  <line x1="290" y1="734" x2="734" y2="290" stroke="#080B13" stroke-width="14"/>
+  <!-- Exactly 3 Refined Tarot 4-Point Concave Stars Outside the Moon Arc -->
+  <g><path d="M 796.0,624.0 C 800.2,675.6 800.2,675.6 834.0,682.0 C 800.2,688.4 800.2,688.4 796.0,740.0 C 791.8,688.4 791.8,688.4 758.0,682.0 C 791.8,675.6 791.8,675.6 796.0,624.0 Z" fill="#FFFFFF" fill-opacity="1.0"/>
+<path d="M 664.0,784.0 C 667.0,817.4 667.0,817.4 689.0,822.0 C 667.0,826.6 667.0,826.6 664.0,860.0 C 661.0,826.6 661.0,826.6 639.0,822.0 C 661.0,817.4 661.0,817.4 664.0,784.0 Z" fill="#E4E4E7" fill-opacity="0.95"/>
+<path d="M 834.0,492.0 C 836.4,518.4 836.4,518.4 854.0,522.0 C 836.4,525.6 836.4,525.6 834.0,552.0 C 831.6,525.6 831.6,525.6 814.0,522.0 C 831.6,518.4 831.6,518.4 834.0,492.0 Z" fill="#D4D4D8" fill-opacity="0.90"/></g>
 </svg>
