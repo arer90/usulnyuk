@@ -103,6 +103,9 @@ pub struct SbkScanner {
     malicious_hashes: HashSet<String>,
     patterns: Vec<(&'static str, &'static str, ThreatLevel, Regex, &'static str)>,
     yara: YaraEngine,
+    /// Digest of everything this scanner matches with (built-ins via the crate version, plus
+    /// loaded `.yar` files and added hashes), so a DB scan cache can tell when it is stale.
+    rules_digest: blake3::Hasher,
 }
 
 impl Default for SbkScanner {
@@ -169,25 +172,38 @@ impl SbkScanner {
             ),
         ];
 
+        let mut rules_digest = blake3::Hasher::new();
+        rules_digest.update(concat!("usn-sbk ", env!("CARGO_PKG_VERSION")).as_bytes());
         Self {
             malicious_hashes,
             patterns,
             yara: YaraEngine::with_builtin_rules(),
+            rules_digest,
         }
+    }
+
+    /// Fingerprint of the rules and hashes loaded into this scanner.
+    pub fn rules_fingerprint(&self) -> String {
+        self.rules_digest.finalize().to_hex().to_string()
     }
 
     /// Load additional custom `.yar` / `.yara` files from a directory into this scanner.
     pub fn load_yara_dir(&mut self, dir: &Path) -> usize {
         let mut count = 0usize;
         if let Ok(entries) = fs::read_dir(dir) {
-            for e in entries.flatten() {
-                let p = e.path();
+            // Sorted, so the same rule files always give the same fingerprint.
+            let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            paths.sort();
+            for p in paths {
                 if matches!(
                     p.extension().and_then(|s| s.to_str()),
                     Some("yar") | Some("yara")
                 ) {
                     if let Ok(n) = self.yara.add_yara_file(&p) {
                         count += n;
+                        if let Ok(src) = fs::read(&p) {
+                            self.rules_digest.update(&src);
+                        }
                     }
                 }
             }
@@ -197,6 +213,7 @@ impl SbkScanner {
 
     /// Add custom threat BLAKE3 hashes (from signed offline threat bundles).
     pub fn add_malicious_hash(&mut self, hex_blake3: String) {
+        self.rules_digest.update(hex_blake3.to_lowercase().as_bytes());
         self.malicious_hashes.insert(hex_blake3.to_lowercase());
     }
 
@@ -350,6 +367,10 @@ impl SbkScanner {
             .map(|e| e.into_path())
             .collect();
 
+        // Clean entries cached under other rules or threat hashes no longer prove anything.
+        // If that check fails, rescan everything rather than trust the cache.
+        let cache_usable = db.sync_scan_cache_ruleset(&self.rules_fingerprint()).is_ok();
+
         let mut to_scan: Vec<(PathBuf, i64, i64)> = Vec::new();
         let mut cached_skips = 0usize;
 
@@ -363,7 +384,7 @@ impl SbkScanner {
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0);
                 let key = f.display().to_string();
-                if db.is_cached_clean(&key, mtime, size).unwrap_or(false) {
+                if cache_usable && db.is_cached_clean(&key, mtime, size).unwrap_or(false) {
                     cached_skips += 1;
                     continue;
                 }
@@ -887,6 +908,57 @@ mod tests {
         let r2 = scanner.scan_directory_with_db(&dir, 2, &db);
         assert_eq!(r2.cached_skips, 1);
         assert_eq!(r2.files_scanned, 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rule_or_threat_db_changes_invalidate_the_scan_cache() {
+        let dir = std::env::temp_dir().join(format!("usn_sbk_cache_rules_{}", std::process::id()));
+        let rules = dir.join("rules");
+        let data = dir.join("data");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&rules).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("dropper.sh"), b"echo NEW_RULE_MARKER_7781").unwrap();
+        fs::write(data.join("payload.bin"), b"LATER_KNOWN_BAD_PAYLOAD_42").unwrap();
+        let db = UsnDatabase::open_in_memory().unwrap();
+
+        // Day 1: nothing matches yet, both files are cached as clean.
+        let r1 = SbkScanner::new().scan_directory_with_db(&data, 2, &db);
+        assert!(r1.detections.is_empty());
+        let r1b = SbkScanner::new().scan_directory_with_db(&data, 2, &db);
+        assert_eq!(r1b.cached_skips, 2, "unchanged rules keep the cache");
+
+        // Day 2: a new YARA rule arrives; the cached file must be rescanned.
+        fs::write(
+            rules.join("new.yar"),
+            "rule New_Marker\n{\n    strings:\n        $a = \"NEW_RULE_MARKER_7781\"\n    condition:\n        $a\n}\n",
+        )
+        .unwrap();
+        let mut with_rule = SbkScanner::new();
+        assert_eq!(with_rule.load_yara_dir(&rules), 1);
+        let r2 = with_rule.scan_directory_with_db(&data, 2, &db);
+        assert!(
+            r2.detections.iter().any(|d| d.target.ends_with("dropper.sh")),
+            "new rule hidden by stale cache: {:?}",
+            r2
+        );
+
+        // Day 3: a new threat hash is imported into the DB; same rule set as day 2.
+        db.upsert_threat_hash(&usn_db::ThreatHashRecord {
+            blake3: blake3_hex(b"LATER_KNOWN_BAD_PAYLOAD_42"),
+            family: "Test.Later".into(),
+            severity: "CRITICAL".into(),
+            source: "unit-test".into(),
+        })
+        .unwrap();
+        let r3 = with_rule.scan_directory_with_db(&data, 2, &db);
+        assert!(
+            r3.detections.iter().any(|d| d.rule_id == "SBK-DB-HASH-MATCH"),
+            "new threat hash hidden by stale cache: {:?}",
+            r3
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
