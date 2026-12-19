@@ -190,7 +190,7 @@ fn zip_names(b: &[u8]) -> Vec<String> {
 }
 
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
-    hay.windows(needle.len()).any(|w| w == needle)
+    !needle.is_empty() && memchr::memmem::find(hay, needle).is_some()
 }
 
 fn det(target: &str, rule: &str, level: ThreatLevel, detail: String) -> Detection {
@@ -289,6 +289,15 @@ pub fn assess_file(path: &Path, max_bytes: usize) -> std::io::Result<Assessment>
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn byte_search_handles_edges() {
+        assert!(!contains(b"abc", b""));
+        assert!(!contains(b"ab", b"abc"));
+        assert!(contains(b"xxabc", b"abc"));
+        assert!(contains(b"abcab", b"ab"));
+        assert!(!contains(b"", b"a"));
+    }
     use super::*;
 
     const PE: &[u8] = b"MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00";
