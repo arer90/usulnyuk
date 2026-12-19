@@ -25,13 +25,17 @@ jobs:
         with:
           components: clippy
       - name: Strict Clippy (-D warnings)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy --workspace --all-targets --features usn-cli/full -- -D warnings
       - name: Full Workspace, Red-Team & Parser Fuzz Tests
-        run: cargo test --workspace
+        run: |
+          cargo test --workspace
+          cargo test -p usn-cli --features full
       - name: Release Build & Purple-Team Drill (12/12 MITRE + OWASP AI)
         shell: bash
         run: |
-          cargo build --release --bin usn
+          cargo build --release --bin usn --features full
           BIN="./target/release/usn"
           if [ -f "./target/release/usn.exe" ]; then BIN="./target/release/usn.exe"; fi
           ls -lh "$BIN"
@@ -49,7 +53,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Build Zero-Dependency Static Linux MUSL Binary
         run: |
-          RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target x86_64-unknown-linux-musl --bin usn
+          RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target x86_64-unknown-linux-musl --bin usn --features full
           ls -lh target/x86_64-unknown-linux-musl/release/usn
           sha256sum target/x86_64-unknown-linux-musl/release/usn
           ./target/x86_64-unknown-linux-musl/release/usn hwn redteam run

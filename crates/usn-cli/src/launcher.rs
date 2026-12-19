@@ -7,13 +7,16 @@
 //! - `Server` (`usn server`)               : Headless zero-UI enforce daemon + PQC Golden Anchor + watchdog
 //! - `Ai`     (`usn ai`)                   : AI/ML & Agent shield (OWASP 12/12 drill + MCP/OpenAPI/SSE console)
 
-use crate::setup_ai::{detect_installed_ai_clients, run_setup_ai, AiTarget, SetupAiOptions};
+use crate::setup_ai::detect_installed_ai_clients;
+#[cfg(feature = "mcp")]
+use crate::setup_ai::{run_setup_ai, AiTarget, SetupAiOptions};
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 use usn_crypto::HybridSigningKeypair;
+#[cfg(feature = "dashboard")]
 use usn_dashboard::{serve_dashboard, DashboardConfig};
 use usn_db::UsnDatabase;
 use usn_governor::WorkloadGovernor;
@@ -24,6 +27,7 @@ use usn_guard::{
 };
 use usn_hwn::redteam::{run_purple_team_drill, RedTeamCategory};
 use usn_lowlevel::{apply_low_interference_priority, HardwareProfile};
+#[cfg(feature = "dashboard")]
 use usn_mcp::McpScope;
 use usn_privacy::PrivacyMode;
 use usn_sbk::SbkScanner;
@@ -60,6 +64,7 @@ pub struct LaunchOptions {
     pub state_dir: Option<PathBuf>,
     pub bind_addr: String,
     pub link_ai: bool,
+    #[cfg_attr(not(feature = "dashboard"), allow(dead_code))]
     pub open_ui: bool,
     pub check_only: bool,
     pub duration_secs: Option<u64>,
@@ -127,6 +132,7 @@ fn default_watch_dir(profile: LaunchProfile, home: &Path, state_dir: &Path) -> P
     }
 }
 
+#[cfg_attr(not(feature = "dashboard"), allow(dead_code))]
 fn open_browser_best_effort(url: &str) {
     #[cfg(target_os = "macos")]
     let _ = Command::new("open").arg(url).spawn();
@@ -172,7 +178,12 @@ pub fn run_profile(opts: LaunchOptions) -> anyhow::Result<LaunchReport> {
         .collect();
 
     // 4. Optional auto-link ONLY detected AI clients (always readonly + strict privacy!)
+    #[cfg_attr(not(feature = "mcp"), allow(unused_mut))]
     let mut ai_clients_linked = 0usize;
+    if opts.link_ai && !cfg!(feature = "mcp") {
+        eprintln!("  AI auto-link skipped: this usn build has no `mcp` feature.");
+    }
+    #[cfg(feature = "mcp")]
     if opts.link_ai {
         let exe_str = std::env::current_exe()
             .ok()
@@ -283,7 +294,7 @@ pub fn run_profile(opts: LaunchOptions) -> anyhow::Result<LaunchReport> {
         LaunchProfile::Easy | LaunchProfile::Dev | LaunchProfile::Ai => GuardMode::Freeze,
     };
 
-    let want_dashboard = opts.profile != LaunchProfile::Server;
+    let want_dashboard = cfg!(feature = "dashboard") && opts.profile != LaunchProfile::Server;
     let dashboard_url = if want_dashboard {
         Some(format!("http://{}/", opts.bind_addr))
     } else {
@@ -313,6 +324,7 @@ pub fn run_profile(opts: LaunchOptions) -> anyhow::Result<LaunchReport> {
 
     let mut guard_incidents_recorded = 0usize;
     if !opts.check_only {
+        #[cfg(feature = "dashboard")]
         if want_dashboard {
             let dash_bind = opts.bind_addr.clone();
             let dash_db = db_path.clone();
@@ -427,7 +439,11 @@ mod tests {
             }
             if profile == LaunchProfile::Ai {
                 assert_eq!(rep.redteam_score.as_deref(), Some("12/12 (100%)"));
-                assert!(rep.ai_clients_linked >= 1);
+                if cfg!(feature = "mcp") {
+                    assert!(rep.ai_clients_linked >= 1);
+                } else {
+                    assert_eq!(rep.ai_clients_linked, 0);
+                }
             }
         }
 
