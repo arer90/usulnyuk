@@ -317,6 +317,7 @@ fn large_file_detections(path: &Path, scanner: &SbkScanner, seen: &mut LargeSeen
     scanner.scan_large_file(path).0
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_fs_event(
     cfg: &GuardConfig,
     db: Option<&UsnDatabase>,

@@ -30,6 +30,10 @@ const MAX_DEPTH: usize = 4;
 struct Findings {
     items: Vec<(&'static str, String)>,
     cloak: bool,
+    /// Files downloaded by earlier calls in the same agent session (file names).
+    prior: HashSet<String>,
+    /// Files this call downloads (file names), for the session journal.
+    fetched: Vec<String>,
 }
 
 impl Findings {
@@ -47,7 +51,14 @@ impl Findings {
 
 /// Evaluate a proposed agent tool call. `action` is a shell command, a path, or a payload.
 pub fn evaluate(tool: &str, action: &str) -> AgentActionVerdict {
-    let mut f = Findings::default();
+    evaluate_session(tool, action, &HashSet::new()).0
+}
+
+/// [`evaluate`] across the calls of one agent session. `prior` holds the names of files that
+/// earlier calls downloaded, so `curl -o x …` in one call and `bash x` in the next is still
+/// download-and-execute. Returns the verdict and the names of files this call downloads.
+pub fn evaluate_session(tool: &str, action: &str, prior: &HashSet<String>) -> (AgentActionVerdict, Vec<String>) {
+    let mut f = Findings { prior: prior.clone(), ..Findings::default() };
     if action.len() > MAX_INPUT {
         f.add("oversized", format!("action is {} bytes; too large to analyze safely", action.len()));
     } else {
@@ -62,12 +73,13 @@ pub fn evaluate(tool: &str, action: &str) -> AgentActionVerdict {
         .iter()
         .map(|(c, d)| format!("Tool `{tool}` [{c}] {d}"))
         .collect();
-    AgentActionVerdict {
+    let verdict = AgentActionVerdict {
         allowed: reasons.is_empty(),
         require_human_approval: !reasons.is_empty(),
         cloak_with_hwn_decoy: f.cloak,
         reasons,
-    }
+    };
+    (verdict, f.fetched)
 }
 
 fn normalize(s: &str) -> String {
@@ -843,6 +855,8 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
             let b = t.rsplit('/').next().unwrap_or(t);
             if downloaded.contains(b) {
                 f.add("download-exec", format!("runs `{b}`, which this command line downloaded"));
+            } else if f.prior.contains(b) {
+                f.add("download-exec", format!("runs `{b}`, which an earlier call in this session downloaded"));
             }
         }
 
@@ -870,7 +884,9 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
         if is_downloader(&p, &args) {
             has_downloader = true;
             dl_src[ci] = true;
-            downloaded.extend(download_targets(&p, &args, &redirs));
+            let targets = download_targets(&p, &args, &redirs);
+            f.fetched.extend(targets.iter().cloned());
+            downloaded.extend(targets);
         }
         if matches!(p.as_str(), "iex" | "invoke-expression") {
             has_iex = true;
@@ -1076,12 +1092,12 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
             continue;
         }
         let text = text.join("\n");
-        for r in *r0..=*r1 {
-            if is_transform_text(&format!("printf {text}")) && (is_shell(&progs[r]) || is_script_interp(&progs[r])) {
-                f.add("obfuscated-exec", format!("escaped text is piped into `{}`; it cannot be judged statically", progs[r]));
-            } else if is_shell(&progs[r]) {
+        for prog in &progs[*r0..=*r1] {
+            if is_transform_text(&format!("printf {text}")) && (is_shell(prog) || is_script_interp(prog)) {
+                f.add("obfuscated-exec", format!("escaped text is piped into `{prog}`; it cannot be judged statically"));
+            } else if is_shell(prog) {
                 has_downloader |= analyze(&text, depth + 1, f);
-            } else if is_script_interp(&progs[r]) {
+            } else if is_script_interp(prog) {
                 has_downloader |= analyze_interp_code(&text, depth, f);
             }
         }
