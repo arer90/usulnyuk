@@ -13,12 +13,12 @@
 use chrono::{DateTime, Utc};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use usn_db::UsnDatabase;
 use usn_governor::WorkloadGovernor;
 use usn_hwn::{shannon_entropy, verify_traps, RansomwareDetector};
@@ -142,6 +142,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
     let mut last_periodic = Instant::now();
     let mut sweep_interval = Duration::from_secs(5);
     let mut fs_events_processed = 0usize;
+    let mut large_seen = LargeSeen::new();
 
     loop {
         if let Some(limit) = cfg.duration {
@@ -184,6 +185,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
                         &scanner,
                         &mut ransom_detector,
                         &mut incidents,
+                        &mut large_seen,
                     );
                 }
             }
@@ -278,6 +280,14 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
     })
 }
 
+/// Size and modification time of each large file already judged, so repeated events for an
+/// unchanged file do not hash it again.
+type LargeSeen = HashMap<PathBuf, (u64, Option<SystemTime>)>;
+
+/// Browsers and download tools write to these names and rename at the end; the finished file
+/// gets its own event.
+const PARTIAL_DOWNLOAD_SUFFIXES: [&str; 5] = [".crdownload", ".part", ".download", ".incomplete", ".partial"];
+
 /// Read at most `cap` bytes of `path`; the flag says whether the file was longer.
 fn read_capped(path: &Path, cap: usize) -> Option<(Vec<u8>, bool)> {
     use std::io::Read;
@@ -285,6 +295,26 @@ fn read_capped(path: &Path, cap: usize) -> Option<(Vec<u8>, bool)> {
     fs::File::open(path).ok()?.take(cap as u64 + 1).read_to_end(&mut buf).ok()?;
     let truncated = buf.len() > cap;
     Some((buf, truncated))
+}
+
+/// Large-file scan for guard: skips partial downloads and files unchanged since the last scan.
+fn large_file_detections(path: &Path, scanner: &SbkScanner, seen: &mut LargeSeen) -> Vec<usn_sbk::Detection> {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+    if PARTIAL_DOWNLOAD_SUFFIXES.iter().any(|s| name.ends_with(s)) {
+        return Vec::new();
+    }
+    let Ok(meta) = fs::metadata(path) else {
+        return Vec::new();
+    };
+    let state = (meta.len(), meta.modified().ok());
+    if seen.get(path) == Some(&state) {
+        return Vec::new();
+    }
+    if seen.len() >= 4096 {
+        seen.clear();
+    }
+    seen.insert(path.to_path_buf(), state);
+    scanner.scan_large_file(path).0
 }
 
 fn handle_fs_event(
@@ -295,6 +325,7 @@ fn handle_fs_event(
     scanner: &SbkScanner,
     ransom_detector: &mut RansomwareDetector,
     incidents: &mut Vec<GuardIncident>,
+    large_seen: &mut LargeSeen,
 ) {
     let fname = path
         .file_name()
@@ -378,7 +409,11 @@ fn handle_fs_event(
     // plus download / first-run checks (disguised executables, risky delivery types).
     // A file over the cap gets the large-file path: streamed hash and the pickle check for
     // model files (a multi-GB checkpoint written into a watched folder is still judged).
-    let mut dets = if truncated { scanner.scan_large_file(path).0 } else { scanner.scan_bytes(path, &bytes) };
+    let mut dets = if truncated {
+        large_file_detections(path, scanner, large_seen)
+    } else {
+        scanner.scan_bytes(path, &bytes)
+    };
     dets.extend(usn_sbk::download::assess_bytes(path, &bytes[..bytes.len().min(SCAN_CAP)], usn_sbk::download::read_origin(path)).detections);
     let must_isolate = dets.iter().any(|d| matches!(d.level, usn_sbk::ThreatLevel::Critical | usn_sbk::ThreatLevel::High));
     if must_isolate && cfg.mode == GuardMode::Enforce {
@@ -578,7 +613,7 @@ mod tests {
         // Harmless bytes shaped like a Windows program, named like a PDF invoice.
         let lure = downloads.join("invoice.pdf.exe");
         fs::write(&lure, b"MZ\x90\x00harmless-test-bytes").unwrap();
-        handle_fs_event(&cfg, None, &traps, &lure, &scanner, &mut rd, &mut incidents);
+        handle_fs_event(&cfg, None, &traps, &lure, &scanner, &mut rd, &mut incidents, &mut LargeSeen::new());
         assert!(!lure.exists(), "disguised executable must be removed from Downloads");
         assert!(incidents.iter().any(|i| i.code == "SBK-DL-DOUBLE-EXTENSION"));
         assert!(incidents.iter().any(|i| i.code == "SBK_QUARANTINED"));
@@ -586,9 +621,50 @@ mod tests {
         let normal = downloads.join("notes.txt");
         fs::write(&normal, b"meeting notes").unwrap();
         let before = incidents.len();
-        handle_fs_event(&cfg, None, &traps, &normal, &scanner, &mut rd, &mut incidents);
+        handle_fs_event(&cfg, None, &traps, &normal, &scanner, &mut rd, &mut incidents, &mut LargeSeen::new());
         assert!(normal.exists());
         assert_eq!(incidents.len(), before);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn large_model_written_into_watched_dir_is_judged_once() {
+        let base = std::env::temp_dir().join(format!("usn_guard_large_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let cfg = GuardConfig {
+            watch_dir: base.clone(),
+            mode: GuardMode::Monitor,
+            deploy_hwn_traps: false,
+            self_anchor_dir: None,
+            self_target_file: None,
+            incident_log: None,
+            db_path: None,
+            alert_webhook: None,
+            deny_debugger_attach: false,
+            quarantine_dir: None,
+            duration: None,
+        };
+        let scanner = SbkScanner::new();
+        let mut rd = RansomwareDetector::new(Duration::from_secs(2), 4, 7.35);
+        let (mut incidents, traps, mut seen) = (Vec::new(), HashSet::new(), LargeSeen::new());
+        let pad = vec![0u8; 17 * 1024 * 1024];
+        let zip = usn_sbk::fixtures::stored_zip(&[("archive/data/0", &pad), ("archive/data.pkl", usn_sbk::fixtures::EVIL_PICKLE)]);
+        let rce = |inc: &[GuardIncident]| inc.iter().filter(|i| i.code == "SBK-AI-MODEL-RCE-ZIP").count();
+
+        // Still downloading: not judged.
+        let partial = base.join("model.pt.crdownload");
+        fs::write(&partial, &zip).unwrap();
+        handle_fs_event(&cfg, None, &traps, &partial, &scanner, &mut rd, &mut incidents, &mut seen);
+        assert_eq!(rce(&incidents), 0);
+
+        // Finished file: judged once; a second event for the unchanged file is skipped.
+        let done = base.join("model.pt");
+        fs::rename(&partial, &done).unwrap();
+        handle_fs_event(&cfg, None, &traps, &done, &scanner, &mut rd, &mut incidents, &mut seen);
+        assert_eq!(rce(&incidents), 1, "{incidents:?}");
+        handle_fs_event(&cfg, None, &traps, &done, &scanner, &mut rd, &mut incidents, &mut seen);
+        assert_eq!(rce(&incidents), 1);
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -618,7 +694,7 @@ mod tests {
         for i in 0..4 {
             let f = base.join(format!("doc{i}.locked"));
             fs::write(&f, &high_ent).unwrap();
-            handle_fs_event(&cfg, None, &traps, &f, &scanner, &mut rd, &mut incidents);
+            handle_fs_event(&cfg, None, &traps, &f, &scanner, &mut rd, &mut incidents, &mut LargeSeen::new());
         }
         let burst = incidents.iter().find(|i| i.code == "HWN_RANSOMWARE_BURST").expect("burst detected");
         assert!(burst.detail.contains("not frozen"), "{}", burst.detail);
