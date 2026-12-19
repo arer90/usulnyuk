@@ -40,6 +40,9 @@ use usn_intel::{
 
 /// Public channel for signed intel packs (hashes and rules only, never samples).
 const DEFAULT_INTEL_URL: &str = "https://github.com/arer90/usulnyuk/releases/download/intel-latest/latest.usnpack";
+/// Official intel publisher key, compiled in so `intel update` never has to fetch it.
+/// The release binary itself carries a build attestation, which covers this key too.
+const BUILTIN_INTEL_KEY: &[u8] = include_bytes!("../../../keys/intel.pub.json");
 
 mod launcher;
 // Without `mcp` only `detect_installed_ai_clients` is used; the config writers stay compiled.
@@ -907,13 +910,15 @@ enum IntelCmd {
         #[arg(long)]
         state: Option<PathBuf>,
     },
-    /// Download the latest signed pack over HTTPS and apply it. The pinned key is required; the
-    /// signature, expiry and rollback checks run locally, so the download channel needs no trust.
+    /// Download the latest signed pack over HTTPS and apply it. The pack must be signed by the
+    /// official publisher key built into usn (or by `--pinned-key`); the signature, expiry and
+    /// rollback checks run locally, so the download channel needs no trust.
     Update {
         /// HTTPS URL or local file of the pack
         #[arg(long, default_value = DEFAULT_INTEL_URL)]
         from: String,
-        /// Publisher public key (`*.pub.json`); or set USN_INTEL_PINNED_KEY
+        /// Publisher public key (`*.pub.json`) for your own feed, or set USN_INTEL_PINNED_KEY.
+        /// Default: the official key built into usn.
         #[arg(long)]
         pinned_key: Option<PathBuf>,
         #[arg(long, default_value = "./usulnyuk.db")]
@@ -1356,10 +1361,11 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&rep)?);
             }
             IntelCmd::Update { from, pinned_key, db, yara_out_dir, state } => {
-                let key_path = pinned_key
-                    .or_else(|| std::env::var_os("USN_INTEL_PINNED_KEY").map(PathBuf::from))
-                    .ok_or_else(|| anyhow::anyhow!("a pinned publisher key is required: --pinned-key <pub.json> or USN_INTEL_PINNED_KEY"))?;
-                let pinned = HybridVerifyKey::load_from_file(&key_path)?;
+                // An explicit key (your own feed) wins; otherwise the official key built into usn.
+                let pinned = match pinned_key.or_else(|| std::env::var_os("USN_INTEL_PINNED_KEY").map(PathBuf::from)) {
+                    Some(key_path) => HybridVerifyKey::load_from_file(&key_path)?,
+                    None => builtin_intel_key()?,
+                };
                 let (pack_path, downloaded) = fetch_pack(&from)?;
                 let mut database = UsnDatabase::open(&db)?;
                 let state = state.unwrap_or_else(|| pack_state_path(&db));
@@ -2077,6 +2083,10 @@ fn load_or_generate_signer(
     }
 }
 
+fn builtin_intel_key() -> Result<HybridVerifyKey> {
+    Ok(serde_json::from_slice(BUILTIN_INTEL_KEY)?)
+}
+
 fn load_optional_pinned_key(pinned_key: Option<&std::path::Path>) -> Result<Option<HybridVerifyKey>> {
     if let Some(p) = pinned_key {
         Ok(Some(HybridVerifyKey::load_from_file(p)?))
@@ -2503,4 +2513,17 @@ fn run_full_bench() -> Result<()> {
     let _ = fs::remove_dir_all(&bench_dir);
     println!("\nALL 13 USULNYUK MULTIDISCIPLINARY PILLARS VERIFIED SUCCESSFULLY.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_intel_key_is_the_published_key() {
+        // Changing the publisher key must be deliberate: update this hash together with
+        // keys/intel.pub.json and the fingerprint in README.
+        assert_eq!(blake3::hash(BUILTIN_INTEL_KEY).to_hex().as_str(), "46a41984b17bfb0d6a41a45ce7fa057e6633f7d452b2ddba284e61b55ab6b097");
+        assert!(builtin_intel_key().is_ok());
+    }
 }

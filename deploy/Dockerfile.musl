@@ -10,6 +10,7 @@ RUN apk add --no-cache musl-dev gcc build-base
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY keys ./keys
 
 ENV RUSTFLAGS="-C target-feature=+crt-static"
 RUN rustup target add "${TARGET_ARCH}-unknown-linux-musl" || true
