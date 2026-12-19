@@ -1,0 +1,2 @@
+# Signed/pinned key material must keep exact bytes so its SHA-256 fingerprint matches everywhere.
+keys/*.json -text
