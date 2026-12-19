@@ -307,6 +307,11 @@ enum Commands {
         #[command(subcommand)]
         cmd: AlertCmd,
     },
+    /// Signed integrity baseline for installed apps: detect, quarantine and restore tampered code
+    Integrity {
+        #[command(subcommand)]
+        cmd: IntegrityCmd,
+    },
     /// Pre-execution hooks that enforce the SBK agent firewall inside AI coding agents
     Hook {
         #[command(subcommand)]
@@ -390,6 +395,42 @@ enum SbkCmd {
         tool: String,
         #[arg(long)]
         action: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum IntegrityCmd {
+    /// Hash and sign every file of an app folder (run right after a trusted install or update)
+    Baseline {
+        dir: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        /// Skip paths containing this text (repeatable), e.g. `logs/` or `saves/`
+        #[arg(long)]
+        exclude: Vec<String>,
+        /// Copy code files here (by hash) so tampered ones can be restored; keep it outside the app folder
+        #[arg(long)]
+        backup_dir: Option<PathBuf>,
+        /// Encrypted signing key from `usn keygen` (without it, a one-off key is used and its public
+        /// half is written to `<out>.pub.json`; keep that copy somewhere the app cannot write)
+        #[arg(long)]
+        signing_key: Option<PathBuf>,
+        #[arg(long)]
+        key_passphrase_file: Option<PathBuf>,
+    },
+    /// Compare an app folder with its signed baseline. Exit: 0 clean, 1 data changed, 2 code tampered
+    Verify {
+        dir: PathBuf,
+        #[arg(long)]
+        baseline: PathBuf,
+        /// Public key that must have signed the baseline (strongly recommended)
+        #[arg(long)]
+        pinned_key: Option<PathBuf>,
+        /// Quarantine modified or injected code files and restore originals from the backup store
+        #[arg(long)]
+        contain: bool,
+        #[arg(long, default_value = "./.usn_quarantine")]
+        vault: PathBuf,
     },
 }
 
@@ -1594,6 +1635,43 @@ fn main() -> Result<()> {
             let code = check_files(&paths, quarantine.then_some(vault.as_path()))?;
             std::process::exit(code);
         }
+        Commands::Integrity { cmd } => match cmd {
+            IntegrityCmd::Baseline { dir, out, exclude, backup_dir, signing_key, key_passphrase_file } => {
+                let signer = load_or_generate_signer(signing_key.as_deref(), key_passphrase_file.as_deref())?;
+                let signed = usn_sbk::integrity::create_baseline(&dir, &exclude, backup_dir.as_deref(), &signer)?;
+                fs::write(&out, serde_json::to_vec_pretty(&signed)?)?;
+                let mut summary = serde_json::json!({
+                    "baseline": out.display().to_string(),
+                    "files": signed.baseline.files.len(),
+                    "code_files": signed.baseline.files.values().filter(|e| e.code).count(),
+                    "backup_dir": signed.baseline.backup_dir,
+                });
+                if signing_key.is_none() {
+                    let mut pub_path = out.clone().into_os_string();
+                    pub_path.push(".pub.json");
+                    signer.public.save_to_file(std::path::Path::new(&pub_path))?;
+                    summary["pinned_key"] = serde_json::json!(std::path::Path::new(&pub_path).display().to_string());
+                    summary["note"] = serde_json::json!("Keep the .pub.json copy where the app cannot write, and pass it to verify with --pinned-key.");
+                }
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            }
+            IntegrityCmd::Verify { dir, baseline, pinned_key, contain, vault } => {
+                let signed: usn_sbk::integrity::SignedBaseline = serde_json::from_slice(&fs::read(&baseline)?)?;
+                let pinned = load_optional_pinned_key(pinned_key.as_deref())?;
+                let report = usn_sbk::integrity::verify(&dir, &signed, pinned.as_ref())?;
+                let mut out = serde_json::to_value(&report)?;
+                if contain && report.verdict == usn_sbk::integrity::IntegrityVerdict::CodeTampered {
+                    let v = QuarantineVault::open_with_local_key(&vault, CryptoTier::StandardAes)?;
+                    out["contained"] = serde_json::to_value(usn_sbk::integrity::contain(&dir, &signed, &report, &v)?)?;
+                }
+                println!("{}", serde_json::to_string_pretty(&out)?);
+                std::process::exit(match report.verdict {
+                    usn_sbk::integrity::IntegrityVerdict::Clean => 0,
+                    usn_sbk::integrity::IntegrityVerdict::DataChanged => 1,
+                    usn_sbk::integrity::IntegrityVerdict::CodeTampered => 2,
+                });
+            }
+        },
         Commands::Hook { cmd } => match cmd {
             HookCmd::ClaudePreToolUse => {
                 use std::io::Read;

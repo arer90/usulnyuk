@@ -27,6 +27,7 @@ use walkdir::WalkDir;
 pub mod agent_firewall;
 pub mod download;
 pub mod fixtures;
+pub mod integrity;
 
 /// Standard EICAR antivirus test string (constructed at runtime so host AV tools don't flag source code).
 pub fn eicar_test_payload() -> Vec<u8> {
