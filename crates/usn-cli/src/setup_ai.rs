@@ -408,7 +408,7 @@ pub fn run_setup_ai(opts: SetupAiOptions) -> anyhow::Result<SetupAiSummary> {
             &home.join(".gemini").join("config").join("hooks.json"),
             Some("usulnyuk"),
             json!({
-                "matcher": "run_command|read_file|write_file|edit_file|view_file|write_to_file|replace_file_content|call_mcp_tool|mcp_.*",
+                "matcher": "run_command|read_file|write_file|edit_file|view_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_.*",
                 "hooks": [{ "type": "command", "command": hook_command(&opts.usn_bin, "antigravity-pre-tool-use"), "timeout": 10 }]
             }),
             opts.dry_run,
