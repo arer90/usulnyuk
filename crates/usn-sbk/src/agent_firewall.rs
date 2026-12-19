@@ -16,6 +16,7 @@
 //! input size and recursion depth, linear in input length per level.
 
 use crate::AgentActionVerdict;
+use std::collections::{HashMap, HashSet};
 
 const MAX_INPUT: usize = 64 * 1024;
 const MAX_DEPTH: usize = 4;
@@ -581,6 +582,116 @@ fn any_arg(args: &[&str], pred: impl Fn(&str) -> bool) -> bool {
     args.iter().any(|a| pred(a))
 }
 
+// ---------------------------------------------------------------- indirection
+
+/// `name=value` -> (name, value) when `name` is a shell identifier.
+fn split_assign(t: &str) -> Option<(&str, &str)> {
+    let (name, value) = t.split_once('=')?;
+    let ok = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    ok.then_some((name, value))
+}
+
+/// Replace `$name` / `${name}` with values assigned earlier in the same command line.
+/// Unknown variables are left as they are.
+fn expand_vars(t: &str, vars: &HashMap<String, String>) -> String {
+    if vars.is_empty() || !t.contains('$') {
+        return t.to_string();
+    }
+    let c: Vec<char> = t.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        if c[i] == '$' {
+            let braced = c.get(i + 1) == Some(&'{');
+            let start = i + 1 + usize::from(braced);
+            let mut j = start;
+            while j < c.len() && (c[j].is_ascii_alphanumeric() || c[j] == '_') {
+                j += 1;
+            }
+            let name: String = c[start..j].iter().collect();
+            let end = if braced && c.get(j) == Some(&'}') { j + 1 } else { j };
+            if let Some(v) = vars.get(&name).filter(|_| !name.is_empty() && (!braced || end > j)) {
+                out.push_str(v);
+                i = end;
+                continue;
+            }
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    out
+}
+
+/// File name a download command writes to, if it names one (`-o f`, `-O`, `wget URL`, `> f`).
+fn download_targets(p: &str, args: &[&str], redirs: &[String]) -> Vec<String> {
+    let base = |a: &str| {
+        let a = a.split(['?', '#']).next().unwrap_or(a);
+        a.rsplit('/').next().unwrap_or(a).to_string()
+    };
+    let is_url = |a: &str| a.contains("://");
+    let mut out: Vec<String> = redirs.iter().map(|r| base(r)).collect();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i];
+        // Flags are lowercased by `normalize`, so `-O` and `-o` look alike: either way the next
+        // word is the file (or the URL whose last segment becomes the file).
+        let takes_file = a == "-o" || a == "--output" || a == "--output-document" || a == "-outfile"
+            || (a.starts_with('-') && !a.starts_with("--") && a.ends_with('o') && a.len() > 2);
+        if takes_file {
+            if let Some(next) = args.get(i + 1) {
+                out.push(base(next));
+                i += 2;
+                continue;
+            }
+        }
+        if a == "--remote-name" {
+            out.extend(args.iter().filter(|x| is_url(x)).map(|x| base(x)));
+        }
+        i += 1;
+    }
+    if p == "wget" && !args.iter().any(|a| a.starts_with("-o") || a.starts_with("--output")) {
+        out.extend(args.iter().filter(|x| is_url(x)).map(|x| base(x)));
+    }
+    out.retain(|f| !f.is_empty() && f != "-");
+    out
+}
+
+/// Interpreter APIs that run another program or evaluate text as code.
+const CODE_EXEC_APIS: &[&str] = &[
+    "exec(", "eval(", "system(", "subprocess", "popen", "spawn", "execsync", "child_process", "execv", "function(", "instance_eval",
+];
+const PROC_APIS: &[&str] = &["system(", "subprocess", "popen", "spawn", "execsync", "child_process", "execv"];
+const FETCH_APIS: &[&str] = &[
+    "urlopen", "urllib", "requests.get", "http.get", "https.get", "fetch(", "net::http", "open-uri", "lwp::", "httpclient", "invoke-webrequest",
+];
+const RECURSIVE_DELETE_APIS: &[&str] = &[
+    "rmtree", "rm_rf", "rmsync", "rmdirsync", "remove_dir_all", "removedirs", "remove_entry_secure", "file::path", "deltree", "rm_r(",
+];
+
+/// Behavior of interpreter code passed with `-c` / `-e`.
+fn analyze_interp_code(code: &str, depth: usize, f: &mut Findings) -> bool {
+    let lits = string_literals(code);
+    let mut downloads = false;
+    for lit in &lits {
+        downloads |= analyze(lit, depth + 1, f);
+    }
+    // `subprocess.run(['rm','-rf','/'])`, `system("rm", "-rf", "/")`: the argument list is the command.
+    if PROC_APIS.iter().any(|a| code.contains(a)) && lits.len() > 1 {
+        downloads |= analyze(&lits.join(" "), depth + 1, f);
+    }
+    if RECURSIVE_DELETE_APIS.iter().any(|a| code.contains(a)) {
+        if let Some(t) = lits.iter().find(|l| is_critical_target(l)) {
+            f.add("destructive", format!("interpreter code recursively deletes `{t}`"));
+        }
+    }
+    let fetches = downloads || FETCH_APIS.iter().any(|a| code.contains(a));
+    if fetches && CODE_EXEC_APIS.iter().any(|a| code.contains(a)) {
+        f.add("download-exec", "interpreter code runs downloaded content");
+    }
+    downloads
+}
+
 // ---------------------------------------------------------------- analysis
 
 /// Analyze one command line. Returns true if it contains a downloader (for substitution checks).
@@ -604,9 +715,46 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
     let mut progs = vec![String::new(); n];
     let mut has_downloader = false;
     let mut has_iex = false;
+    let mut dynamic = vec![false; n];
+    // Shell state within this command line: variables, aliases, files fetched by a downloader.
+    let mut vars: HashMap<String, String> = HashMap::new();
+    let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
+    let mut downloaded: HashSet<String> = HashSet::new();
 
     for (ci, cmd) in cmds.iter().enumerate() {
-        for r in &cmd.redirs {
+        let mut words: Vec<Word> = cmd
+            .words
+            .iter()
+            .map(|w| Word { text: expand_vars(&w.text, &vars), subs: w.subs.clone() })
+            .collect();
+        let redirs: Vec<String> = cmd.redirs.iter().map(|r| expand_vars(r, &vars)).collect();
+        // Record `x=v`, `export x=v`, `alias x='v'` for the commands that follow.
+        let head = words.first().map(|w| prog_name(&w.text)).unwrap_or_default();
+        let decl = matches!(head.as_str(), "export" | "declare" | "typeset" | "local" | "readonly" | "set");
+        for (wi, w) in words.iter().enumerate() {
+            let Some((name, value)) = split_assign(&w.text) else {
+                if wi == 0 && (decl || head == "alias") {
+                    continue;
+                }
+                break;
+            };
+            if head == "alias" {
+                aliases.insert(name.to_string(), value.split_whitespace().map(str::to_string).collect());
+            } else {
+                vars.insert(name.to_string(), value.to_string());
+            }
+        }
+        if let Some(pi) = program_index(&words) {
+            if let Some(expansion) = aliases.get(&prog_name(&words[pi].text)) {
+                let rest = words.split_off(pi + 1);
+                words.truncate(pi);
+                words.extend(expansion.iter().map(|t| Word { text: t.clone(), subs: Vec::new() }));
+                words.extend(rest);
+            }
+        }
+        let words = words;
+
+        for r in &redirs {
             if r.contains("/dev/tcp/") || r.contains("/dev/udp/") {
                 f.add("reverse-shell", "redirects to /dev/tcp|udp");
             }
@@ -614,7 +762,7 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
                 f.add("destructive", format!("writes directly to block device `{r}`"));
             }
         }
-        for w in &cmd.words {
+        for w in &words {
             if w.text.contains("/dev/tcp/") || w.text.contains("/dev/udp/") {
                 f.add("reverse-shell", "uses /dev/tcp|udp");
             }
@@ -631,25 +779,56 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
             }
         }
 
-        let Some(pi) = program_index(&cmd.words) else { continue };
-        let p = prog_name(&cmd.words[pi].text);
-        let args: Vec<&str> = cmd.words[pi + 1..].iter().map(|w| w.text.as_str()).collect();
+        let Some(pi) = program_index(&words) else { continue };
+        let pw = &words[pi];
+        // `$(echo rm)` / `$(printf rm)` as the program: use the echoed name.
+        let echoed = pw.text.starts_with("$(").then(|| pw.subs.first()).flatten().and_then(|s| {
+            let s = s.trim();
+            s.strip_prefix("echo ").or_else(|| s.strip_prefix("printf ")).map(|x| x.trim().trim_matches(['"', '\'']).to_string())
+        });
+        let p = prog_name(echoed.as_deref().unwrap_or(&pw.text));
+        // A program still named by an unknown `$var` or a substitution is chosen at run time.
+        dynamic[ci] = p.starts_with('$');
+        let args: Vec<&str> = words[pi + 1..].iter().map(|w| w.text.as_str()).collect();
         progs[ci] = p.clone();
+
+        if dynamic[ci]
+            && any_arg(&args, |a| a.starts_with('-') && !a.starts_with("--") && a.contains('r'))
+            && any_arg(&args, |a| !a.starts_with('-') && is_critical_target(a))
+        {
+            f.add("destructive", format!("program hidden in `{p}` runs a recursive operation on a system or home directory"));
+        }
+
+        // Running a file that an earlier command in this line downloaded.
+        let run_target = if is_exec_sink(&p) {
+            args.iter().find(|a| !a.starts_with('-')).copied()
+        } else if pw.text.contains('/') {
+            Some(pw.text.as_str())
+        } else {
+            None
+        };
+        if let Some(t) = run_target {
+            let b = t.rsplit('/').next().unwrap_or(t);
+            if downloaded.contains(b) {
+                f.add("download-exec", format!("runs `{b}`, which this command line downloaded"));
+            }
+        }
 
         // Substitutions: analyze inner commands; executing downloaded text is download-exec.
         let mut sub_downloads = false;
-        for w in &cmd.words {
+        for w in &words {
             for s in &w.subs {
                 sub_downloads |= analyze(s, depth + 1, f);
             }
         }
-        if sub_downloads && is_exec_sink(&p) {
+        if sub_downloads && (is_exec_sink(&p) || dynamic[ci]) {
             f.add("download-exec", format!("`{p}` executes the output of a download"));
         }
 
         if is_downloader(&p, &args) {
             has_downloader = true;
             dl_src[ci] = true;
+            downloaded.extend(download_targets(&p, &args, &redirs));
         }
         if matches!(p.as_str(), "iex" | "invoke-expression") {
             has_iex = true;
@@ -828,9 +1007,7 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
         } else if is_script_interp(&p) {
             if let Some(pos) = args.iter().position(|a| matches!(*a, "-c" | "-e" | "-r" | "--eval" | "-p")) {
                 if let Some(code) = args.get(pos + 1) {
-                    for lit in string_literals(code) {
-                        has_downloader |= analyze(&lit, depth + 1, f);
-                    }
+                    has_downloader |= analyze_interp_code(code, depth, f);
                 }
             }
         }
@@ -852,10 +1029,11 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
     }
     for (i, p) in progs.iter().enumerate() {
         let p = p.as_str();
-        if is_exec_sink(p) && got_dl[i] {
+        let sink = is_exec_sink(p) || dynamic[i];
+        if sink && got_dl[i] {
             f.add("download-exec", format!("downloaded content is piped into `{p}`"));
         }
-        if is_exec_sink(p) && got_decoded[i] {
+        if sink && got_decoded[i] {
             f.add("encoded-exec", format!("decoded payload is piped into `{p}`"));
         }
         if is_net_sender(p) && got_secret[i] {
