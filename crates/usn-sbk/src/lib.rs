@@ -25,6 +25,7 @@ use usn_intel::YaraEngine;
 use walkdir::WalkDir;
 
 pub mod agent_firewall;
+pub mod download;
 pub mod fixtures;
 
 /// Standard EICAR antivirus test string (constructed at runtime so host AV tools don't flag source code).
@@ -678,6 +679,32 @@ pub struct QuarantineVault {
 }
 
 impl QuarantineVault {
+    /// Open `vault_dir` with its own random key stored at `vault_dir/.vault.key` (created on first use,
+    /// owner-only permissions on Unix).
+    pub fn open_with_local_key(vault_dir: impl AsRef<Path>, tier: CryptoTier) -> Result<Self, SbkError> {
+        use usn_crypto::EntropyProvider;
+        let dir = vault_dir.as_ref();
+        fs::create_dir_all(dir)?;
+        let key_file = dir.join(".vault.key");
+        let mut key = [0u8; 32];
+        if key_file.exists() {
+            let raw = fs::read(&key_file)?;
+            if raw.len() != 32 {
+                return Err(SbkError::Io(std::io::Error::other(format!("corrupted quarantine key at {}", key_file.display()))));
+            }
+            key.copy_from_slice(&raw);
+        } else {
+            usn_crypto::OsEntropyProvider.fill_bytes(&mut key);
+            fs::write(&key_file, key)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600));
+            }
+        }
+        Self::open(dir, key, tier)
+    }
+
     pub fn open(vault_dir: impl AsRef<Path>, master_key: [u8; 32], tier: CryptoTier) -> Result<Self, SbkError> {
         let dir = vault_dir.as_ref().to_path_buf();
         fs::create_dir_all(&dir)?;

@@ -359,6 +359,7 @@ pub fn run_profile(opts: LaunchOptions) -> anyhow::Result<LaunchReport> {
             db_path: Some(db_path.clone()),
             alert_webhook: webhook_cfg,
             deny_debugger_attach: false,
+            quarantine_dir: None,
             duration: opts.duration_secs.map(Duration::from_secs),
         })?;
         guard_incidents_recorded = summary.incidents.len();

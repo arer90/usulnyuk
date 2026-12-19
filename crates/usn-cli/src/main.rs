@@ -247,6 +247,25 @@ enum Commands {
         /// Optional run duration in seconds (omit for continuous daemon)
         #[arg(long)]
         duration_secs: Option<u64>,
+        /// Encrypted quarantine vault used by `--mode enforce` (default: <watch>/.usn_quarantine)
+        #[arg(long)]
+        quarantine_dir: Option<PathBuf>,
+        /// Do not place HWN decoy files in the watched folder (recommended for Downloads)
+        #[arg(long)]
+        no_traps: bool,
+    },
+    /// Check downloaded or untrusted files before opening them: disguised executables, risky
+    /// delivery types, origin (Mark-of-the-Web), plus malware hashes, YARA and webshell rules.
+    /// Exit code: 0 allow, 1 warn, 2 quarantine-level (moved to the vault with --quarantine).
+    Check {
+        /// Files or folders to check (folders are checked one level deep)
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Move quarantine-level files into the encrypted vault (1-click rollback)
+        #[arg(long)]
+        quarantine: bool,
+        #[arg(long, default_value = "./.usn_quarantine")]
+        vault: PathBuf,
     },
     /// Ultra-Light Terminal Live Monitor TUI (`htop`-style for headless SSH servers)
     Top {
@@ -1434,6 +1453,8 @@ fn main() -> Result<()> {
             alert_min_severity,
             alert_privacy,
             duration_secs,
+            quarantine_dir,
+            no_traps,
         } => {
             let m = match mode {
                 GuardModeArg::Monitor => GuardMode::Monitor,
@@ -1452,7 +1473,8 @@ fn main() -> Result<()> {
             let summary = run_guard(GuardConfig {
                 watch_dir: watch,
                 mode: m,
-                deploy_hwn_traps: true,
+                deploy_hwn_traps: !no_traps,
+                quarantine_dir,
                 self_anchor_dir: anchor_dir,
                 self_target_file: self_target,
                 incident_log,
@@ -1568,6 +1590,10 @@ fn main() -> Result<()> {
                 println!("{}", scrubber.scrub_str(&text));
             }
         },
+        Commands::Check { paths, quarantine, vault } => {
+            let code = check_files(&paths, quarantine.then_some(vault.as_path()))?;
+            std::process::exit(code);
+        }
         Commands::Hook { cmd } => match cmd {
             HookCmd::ClaudePreToolUse => {
                 use std::io::Read;
@@ -1667,6 +1693,62 @@ fn build_launch_options(
         alert_webhook: args.alert_webhook,
         home_override: None,
     }
+}
+
+/// `usn check`: assess each file, print one JSON report, return the worst exit code.
+fn check_files(paths: &[PathBuf], vault: Option<&std::path::Path>) -> Result<i32> {
+    use usn_sbk::download::{assess_file, Verdict};
+    let mut files = Vec::new();
+    for p in paths {
+        if p.is_dir() {
+            for e in fs::read_dir(p)?.flatten() {
+                if e.path().is_file() {
+                    files.push(e.path());
+                }
+            }
+        } else {
+            files.push(p.clone());
+        }
+    }
+    let scanner = SbkScanner::new();
+    let vault = match vault {
+        Some(v) => Some(QuarantineVault::open_with_local_key(v, CryptoTier::StandardAes)?),
+        None => None,
+    };
+    let mut worst = 0;
+    let mut reports = Vec::new();
+    for f in files {
+        let mut a = match assess_file(&f, 16 * 1024 * 1024) {
+            Ok(a) => a,
+            Err(e) => {
+                reports.push(serde_json::json!({ "target": f.display().to_string(), "error": e.to_string() }));
+                continue;
+            }
+        };
+        let content = scanner.scan_file(&f);
+        if content.iter().any(|d| matches!(d.level, usn_sbk::ThreatLevel::Critical | usn_sbk::ThreatLevel::High)) {
+            a.verdict = Verdict::Quarantine;
+        } else if !content.is_empty() && a.verdict == Verdict::Allow {
+            a.verdict = Verdict::Warn;
+        }
+        a.detections.extend(content);
+        let mut report = serde_json::to_value(&a)?;
+        if a.verdict == Verdict::Quarantine {
+            if let Some(v) = &vault {
+                let reason = a.detections.iter().map(|d| d.rule_id.as_str()).collect::<Vec<_>>().join(",");
+                let rec = v.quarantine_file(&f, &reason)?;
+                report["quarantined"] = serde_json::to_value(&rec)?;
+            }
+        }
+        worst = worst.max(match a.verdict {
+            Verdict::Allow => 0,
+            Verdict::Warn => 1,
+            Verdict::Quarantine => 2,
+        });
+        reports.push(report);
+    }
+    println!("{}", serde_json::to_string_pretty(&reports)?);
+    Ok(worst)
 }
 
 fn load_or_create_quarantine_key(vault_dir: &std::path::Path) -> Result<[u8; 32]> {
@@ -2083,6 +2165,7 @@ fn run_full_bench() -> Result<()> {
         db_path: None,
         alert_webhook: None,
         deny_debugger_attach: false,
+        quarantine_dir: None,
         duration: Some(Duration::from_millis(750)),
     })?;
     let _ = atk_thread.join();
