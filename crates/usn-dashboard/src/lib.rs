@@ -483,6 +483,17 @@ pub fn serve_dashboard(cfg: DashboardConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `localhost`, `127.0.0.1` or `[::1]`, with or without a port.
+fn is_local_host(h: &str) -> bool {
+    let h = h.trim().to_ascii_lowercase();
+    let name = if h.starts_with('[') {
+        h.split_once(']').map_or(h.as_str(), |(n, _)| n).trim_start_matches('[')
+    } else {
+        h.split(':').next().unwrap_or("")
+    };
+    matches!(name, "localhost" | "127.0.0.1" | "::1")
+}
+
 fn token_matches(auth_header: Option<&str>, expected: &str) -> bool {
     let Some(h) = auth_header else {
         return false;
@@ -553,6 +564,8 @@ pub fn handle_dashboard_conn_ex(
 
     let mut content_len = 0usize;
     let mut auth_header: Option<String> = None;
+    let mut host: Option<String> = None;
+    let mut origin: Option<String> = None;
     loop {
         let mut line = String::new();
         let n = reader.read_line(&mut line)?;
@@ -566,7 +579,27 @@ pub fn handle_dashboard_conn_ex(
                 content_len = vt.parse::<usize>().unwrap_or(0).min(1024 * 1024);
             } else if kl == "authorization" {
                 auth_header = Some(vt.to_string());
+            } else if kl == "host" {
+                host = Some(vt.to_string());
+            } else if kl == "origin" {
+                origin = Some(vt.to_string());
             }
+        }
+    }
+
+    // A loopback dashboard is only for this machine. A browser page on another site can still
+    // reach 127.0.0.1 (DNS rebinding sends that site's Host; a cross-site request sends its
+    // Origin), so both must name the local host.
+    let loopback = !public_demo && stream.local_addr().is_ok_and(|a| a.ip().is_loopback());
+    if loopback {
+        let origin_host = origin.as_deref().map(|o| o.split_once("://").map_or(o, |(_, h)| h));
+        let foreign = |h: Option<&str>| h.is_some_and(|h| !is_local_host(h));
+        if foreign(host.as_deref()) || foreign(origin_host) {
+            return write_json(
+                &mut stream,
+                "403 Forbidden",
+                &json!({"error": "loopback dashboard: Host and Origin must be localhost, 127.0.0.1 or [::1]"}),
+            );
         }
     }
 
@@ -806,6 +839,47 @@ fn write_response(stream: &mut TcpStream, status: &str, content_type: &str, body
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Send one request to a loopback dashboard with no token and return the response.
+    fn loopback_request(req: &[u8]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = std::thread::spawn(move || {
+            let sc = PrivacyScrubber::new(PrivacyMode::StrictAnonymous);
+            if let Ok((s, _)) = listener.accept() {
+                let _ = handle_dashboard_conn(s, None, "http://127.0.0.1", PrivacyMode::StrictAnonymous, McpScope::Readonly, &sc, None, None);
+            }
+        });
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.write_all(req).unwrap();
+        let mut r = String::new();
+        c.read_to_string(&mut r).unwrap();
+        srv.join().unwrap();
+        r
+    }
+
+    #[test]
+    fn loopback_dashboard_rejects_foreign_host_and_origin() {
+        // DNS rebinding: a page on evil.example resolved to 127.0.0.1 sends its own Host.
+        let r = loopback_request(b"GET /api/v1/status HTTP/1.1\r\nHost: evil.example\r\n\r\n");
+        assert!(r.contains("403 Forbidden"), "{r}");
+        let r = loopback_request(b"GET /api/v1/status HTTP/1.1\r\nHost: evil.example:8788\r\n\r\n");
+        assert!(r.contains("403 Forbidden"), "{r}");
+        // Cross-site request from a browser tab: Origin is another site.
+        let r = loopback_request(b"POST /api/v1/sbk/agent-guard HTTP/1.1\r\nHost: 127.0.0.1:8788\r\nOrigin: https://evil.example\r\nContent-Length: 2\r\n\r\n{}");
+        assert!(r.contains("403 Forbidden"), "{r}");
+        // Missing Host is not a browser; local names and the dashboard's own origin pass.
+        for ok in [
+            &b"GET /health HTTP/1.1\r\nHost: localhost:8788\r\n\r\n"[..],
+            b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:8788\r\n\r\n",
+            b"GET /health HTTP/1.1\r\nHost: [::1]:8788\r\n\r\n",
+            b"GET /health HTTP/1.1\r\nHost: LocalHost\r\nOrigin: http://localhost:8788\r\n\r\n",
+            b"GET /health HTTP/1.0\r\n\r\n",
+        ] {
+            let r = loopback_request(ok);
+            assert!(r.contains("200 OK"), "{}: {r}", String::from_utf8_lossy(ok));
+        }
+    }
 
     #[test]
     fn dashboard_serves_html_openapi_sse_triage_and_authenticated_api() {
