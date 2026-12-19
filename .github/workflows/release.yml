@@ -7,6 +7,12 @@ on:
   push:
     tags:
       - "v*"
+  # Dry run: a PR that changes this file builds, uploads and downloads the artifacts the same
+  # way, so Action upgrades are tested before a tag depends on them. It does not attest or
+  # publish, so attestations exist only for released binaries.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
 
 jobs:
   build-artifacts:
@@ -68,11 +74,21 @@ jobs:
       - name: Generate SHA-256 Checksums
         working-directory: dist
         run: sha256sum usn-* > SHA256SUMS.txt
+      - name: Check the three binaries arrived (dry run)
+        if: github.event_name == 'pull_request'
+        working-directory: dist
+        run: |
+          for f in usn-linux-x86_64-musl usn-macos-aarch64 usn-windows-x86_64.exe; do
+            test -s "$f" || { echo "::error::missing $f"; exit 1; }
+          done
+          sha256sum -c SHA256SUMS.txt
       - name: Attest Build Provenance (SLSA Anti-Impersonation)
+        if: github.event_name == 'push'
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: "dist/usn-*"
       - name: Publish GitHub Release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
