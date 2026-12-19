@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch|mcp__.*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "usn hook codex-pre-tool-use",
+            "statusMessage": "usulnyuk: checking tool call",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

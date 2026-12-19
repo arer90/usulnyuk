@@ -29,6 +29,7 @@ pub enum AiTarget {
     ClaudeCode,
     Gemini,
     Antigravity,
+    Codex,
     Cursor,
     Hermes,
     Skill,
@@ -64,6 +65,7 @@ pub fn detect_installed_ai_clients(home_override: Option<&Path>) -> anyhow::Resu
         ("claude-desktop", claude_dir),
         ("claude-code", home.join(".claude")),
         ("gemini-antigravity", home.join(".gemini")),
+        ("codex", home.join(".codex")),
         ("cursor", home.join(".cursor")),
         ("hermes", home.join(".hermes")),
         ("universal-skill", home.join(".agents")),
@@ -216,6 +218,69 @@ fn merge_mcp_json_file(
     })
 }
 
+/// Shell command for a hook, quoting the binary path when it contains spaces.
+fn hook_command(usn_bin: &str, sub: &str) -> String {
+    if usn_bin.contains(' ') {
+        format!("\"{usn_bin}\" hook {sub}")
+    } else {
+        format!("{usn_bin} hook {sub}")
+    }
+}
+
+fn is_usn_hook(entry: &Value) -> bool {
+    entry
+        .get("hooks")
+        .and_then(Value::as_array)
+        .is_some_and(|hs| hs.iter().any(|h| h.get("command").and_then(Value::as_str).is_some_and(|c| c.contains(" hook ") && c.contains("pre-tool-use"))))
+}
+
+/// Merge a `PreToolUse` hook into a hooks file without touching the user's other hooks.
+/// `group`: `None` = Claude Code / Codex layout (`hooks.PreToolUse[]`), `Some(name)` =
+/// Antigravity layout (`<name>.PreToolUse[]`). A previous usn entry is replaced, so re-running
+/// is idempotent. An existing file that is not valid JSON is left alone.
+fn merge_hook_file(platform: &str, path: &Path, group: Option<&str>, entry: Value, dry_run: bool) -> anyhow::Result<SetupActionRecord> {
+    let record = |action: &str, backup_path: Option<String>| SetupActionRecord {
+        platform: platform.into(),
+        path: path.display().to_string(),
+        action: action.into(),
+        backup_path,
+    };
+    let mut root: Value = if path.exists() {
+        match serde_json::from_str(&fs::read_to_string(path)?) {
+            Ok(v @ Value::Object(_)) => v,
+            _ => return Ok(record("skipped_unparseable_existing_file", None)),
+        }
+    } else {
+        json!({})
+    };
+    let obj = root.as_object_mut().expect("object checked above");
+    let container = obj.entry(group.unwrap_or("hooks")).or_insert_with(|| json!({}));
+    if !container.is_object() {
+        return Ok(record("skipped_unexpected_layout", None));
+    }
+    let list = container.as_object_mut().unwrap().entry("PreToolUse").or_insert_with(|| json!([]));
+    let Some(arr) = list.as_array_mut() else {
+        return Ok(record("skipped_unexpected_layout", None));
+    };
+    arr.retain(|e| !is_usn_hook(e));
+    arr.push(entry);
+    if dry_run {
+        return Ok(record(if path.exists() { "would_merge_hook_with_backup" } else { "would_create_hook" }, None));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let backup_path = if path.exists() {
+        let bak = PathBuf::from(format!("{}.bak.{}", path.display(), Utc::now().format("%Y%m%d%H%M%S")));
+        fs::copy(path, &bak)?;
+        Some(bak.display().to_string())
+    } else {
+        None
+    };
+    fs::write(path, serde_json::to_string_pretty(&root)?)?;
+    Ok(record(if backup_path.is_some() { "merged_pretooluse_hook" } else { "created_hook_config" }, backup_path))
+}
+
 fn write_text_config(
     platform: &str,
     path: &Path,
@@ -293,6 +358,16 @@ pub fn run_setup_ai(opts: SetupAiOptions) -> anyhow::Result<SetupAiSummary> {
             &opts.privacy,
             opts.dry_run,
         )?);
+        actions.push(merge_hook_file(
+            "claude-code-hook",
+            &home.join(".claude").join("settings.json"),
+            None,
+            json!({
+                "matcher": "Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit|WebFetch|mcp__.*",
+                "hooks": [{ "type": "command", "command": hook_command(&opts.usn_bin, "claude-pre-tool-use"), "timeout": 10 }]
+            }),
+            opts.dry_run,
+        )?);
         actions.push(write_text_config(
             "claude-code-skill",
             &home
@@ -323,6 +398,37 @@ pub fn run_setup_ai(opts: SetupAiOptions) -> anyhow::Result<SetupAiSummary> {
                 .join("usulnyuk-security")
                 .join("SKILL.md"),
             EMBEDDED_SKILL_MD,
+            opts.dry_run,
+        )?);
+    }
+
+    if want(AiTarget::Antigravity) && should_apply(&home.join(".gemini")) {
+        actions.push(merge_hook_file(
+            "antigravity-hook",
+            &home.join(".gemini").join("config").join("hooks.json"),
+            Some("usulnyuk"),
+            json!({
+                "matcher": "run_command|read_file|write_file|edit_file|view_file|write_to_file|replace_file_content|call_mcp_tool|mcp_.*",
+                "hooks": [{ "type": "command", "command": hook_command(&opts.usn_bin, "antigravity-pre-tool-use"), "timeout": 10 }]
+            }),
+            opts.dry_run,
+        )?);
+    }
+
+    if want(AiTarget::Codex) && should_apply(&home.join(".codex")) {
+        actions.push(merge_hook_file(
+            "codex-hook",
+            &home.join(".codex").join("hooks.json"),
+            None,
+            json!({
+                "matcher": "^(Bash|apply_patch|mcp__.*)$",
+                "hooks": [{
+                    "type": "command",
+                    "command": hook_command(&opts.usn_bin, "codex-pre-tool-use"),
+                    "statusMessage": "usulnyuk: checking tool call",
+                    "timeout": 10
+                }]
+            }),
             opts.dry_run,
         )?);
     }
@@ -378,6 +484,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hooks_install_for_claude_code_codex_antigravity_and_keep_user_hooks() {
+        let home = std::env::temp_dir().join(format!("usn_setup_hooks_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        for d in [".claude", ".codex", ".gemini"] {
+            fs::create_dir_all(home.join(d)).unwrap();
+        }
+        // The user's own hook must survive, and running twice must not duplicate ours.
+        fs::write(
+            home.join(".claude/settings.json"),
+            r#"{"model":"x","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-linter"}]}]}}"#,
+        )
+        .unwrap();
+        fs::write(home.join(".codex/hooks.json"), "not json {").unwrap();
+        let run = |target| {
+            run_setup_ai(SetupAiOptions {
+                target,
+                scope: "readonly".into(),
+                privacy: "strict".into(),
+                dry_run: false,
+                usn_bin: "C:/Program Files/usn/usn.exe".into(),
+                home_override: Some(home.clone()),
+                detected_only: true,
+            })
+            .unwrap()
+        };
+        for _ in 0..2 {
+            run(AiTarget::ClaudeCode);
+            run(AiTarget::Antigravity);
+        }
+        let claude: Value = serde_json::from_str(&fs::read_to_string(home.join(".claude/settings.json")).unwrap()).unwrap();
+        let pre = claude["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(claude["model"], "x");
+        assert_eq!(pre.len(), 2);
+        assert!(pre[1]["hooks"][0]["command"].as_str().unwrap().starts_with("\"C:/Program Files/usn/usn.exe\" hook claude-pre-tool-use"));
+        let ag: Value = serde_json::from_str(&fs::read_to_string(home.join(".gemini/config/hooks.json")).unwrap()).unwrap();
+        assert_eq!(ag["usulnyuk"]["PreToolUse"].as_array().unwrap().len(), 1);
+        // An unparseable existing Codex file is left untouched.
+        let codex = run(AiTarget::Codex);
+        assert!(codex.actions.iter().any(|a| a.action == "skipped_unparseable_existing_file"));
+        assert_eq!(fs::read_to_string(home.join(".codex/hooks.json")).unwrap(), "not json {");
+        fs::write(home.join(".codex/hooks.json"), "{}").unwrap();
+        run(AiTarget::Codex);
+        let cx: Value = serde_json::from_str(&fs::read_to_string(home.join(".codex/hooks.json")).unwrap()).unwrap();
+        assert!(cx["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap().ends_with("codex-pre-tool-use"));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn setup_ai_merges_existing_mcp_servers_creates_backup_and_installs_skills() {
         let tmp_home = std::env::temp_dir().join(format!("usn_setup_ai_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp_home);
@@ -417,7 +571,17 @@ mod tests {
             detected_only: true,
         })
         .unwrap();
-        assert_eq!(det_only.actions.len(), 2); // claude-code-mcp + claude-code-skill only!
+        // Only Claude Code is detected: its MCP entry, pre-tool-use hook and skill.
+        // Claude Desktop is left out: on Windows its config sits under the real %APPDATA%,
+        // outside home_override, so it is found only on machines that have it installed.
+        let mut det_platforms: Vec<&str> = det_only
+            .actions
+            .iter()
+            .map(|a| a.platform.as_str())
+            .filter(|p| *p != "claude-desktop")
+            .collect();
+        det_platforms.sort_unstable();
+        assert_eq!(det_platforms, ["claude-code-hook", "claude-code-mcp", "claude-code-skill"]);
 
         // 2. Real apply preserves existing-db, creates backup, and installs SKILL.md
         let applied = run_setup_ai(SetupAiOptions {

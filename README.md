@@ -151,6 +151,22 @@ usn dashboard --db ~/.usulnyuk/usulnyuk.db --privacy strict    # Local web UI + 
 usn setup-ai --target all --detected-only --scope readonly --privacy strict
 ```
 
+### 5. Guarding AI Coding Agents (Claude Code, Codex, Antigravity)
+
+`usn setup-ai` installs a local `PreToolUse` hook for each agent it finds. The hook runs before every tool call, on your machine only:
+
+| Agent | Hook file | Flagged call | HWN decoy touched |
+|---|---|---|---|
+| Claude Code | `~/.claude/settings.json` | asks you | denied |
+| Codex | `~/.codex/hooks.json` (review it once with `/hooks`) | denied (Codex has no "ask" yet) | denied |
+| Antigravity | `~/.gemini/config/hooks.json` | asks you | denied |
+
+- **SBK firewall**: download-and-run, destructive commands, secret-file reads, persistence and security-tool tampering. Set `USN_HOOK_MODE=deny` to block instead of asking.
+- **HWN tripwire**: `usn hwn deploy-traps <dir>` and `usn guard` register every decoy they plant in `~/.usulnyuk/hwn_registry.json`. An agent that opens a decoy file, or puts a decoy value into a command, a written file, a patch or an MCP call, is blocked: no legitimate task ever needs them.
+- **Self-check**: run `usn self pin` right after a verified install or upgrade. If the usn binary later differs from the pin, every hook call asks you (Codex shows a warning) and `usn mcp serve` logs a warning, until you verify and re-pin. `usn self verify` exits 0 match, 1 not pinned, 2 mismatch. This makes partial tampering visible; a binary replaced wholesale can skip its own check, so also verify releases with `gh attestation verify`.
+
+Ready-made files live in `integrations/claude/plugin/hooks/`, `integrations/codex/` and `integrations/antigravity/`.
+
 ---
 
 ## Build from Source
