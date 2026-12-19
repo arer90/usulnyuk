@@ -10,6 +10,8 @@ api/bin//
 *.db-shm
 *.key.json
 *.pub.json
+# The published intel publisher key is public by design (private *.key.json stays ignored).
+!keys/intel.pub.json
 *.usnbak
 *.usndb
 *.usn.fec
