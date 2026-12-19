@@ -1,4 +1,4 @@
-//! AI Agent & MCP Action Firewall (v2).
+//! AI Agent & MCP Action Firewall (v3).
 //!
 //! v1 matched a few fixed substrings, so reordering flags (`rm -fr`), dropping a
 //! space (`curl …|sh`) or using command substitution slipped through. v2 parses
@@ -11,6 +11,11 @@
 //! - encoded payloads piped into interpreters, PowerShell `-EncodedCommand`
 //! - secret reads, and secrets flowing into network senders (exfiltration)
 //! - reverse shells, persistence, and defense evasion
+//!
+//! v3 also follows one command line's state: variables, `export` and aliases are
+//! expanded, a program still named by an unknown `$var` counts as an exec sink,
+//! files a downloader writes are tracked until something runs them, and
+//! interpreter code is checked for process, recursive-delete and eval APIs.
 //!
 //! Default-allow for anything not matched. No external dependencies, bounded
 //! input size and recursion depth, linear in input length per level.
@@ -659,7 +664,7 @@ fn download_targets(p: &str, args: &[&str], redirs: &[String]) -> Vec<String> {
 
 /// Interpreter APIs that run another program or evaluate text as code.
 const CODE_EXEC_APIS: &[&str] = &[
-    "exec(", "eval(", "system(", "subprocess", "popen", "spawn", "execsync", "child_process", "execv", "function(", "instance_eval",
+    "exec(", "eval(", "system(", "subprocess", "popen", "spawn", "execsync", "child_process", "execv", "new function(", "instance_eval",
 ];
 const PROC_APIS: &[&str] = &["system(", "subprocess", "popen", "spawn", "execsync", "child_process", "execv"];
 const FETCH_APIS: &[&str] = &[

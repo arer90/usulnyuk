@@ -11,6 +11,8 @@
 //!   **deny** with `USN_HOOK_MODE=deny`.
 //! - usn itself differs from its pinned copy (`usn self pin`): ask on every call
 //!   (Codex: a warning message) until the user re-pins or reinstalls.
+//! - A call the hook cannot read (invalid JSON, missing command or path): **ask**
+//!   (Codex: a warning message), so a changed event format does not switch the hook off.
 //! - Otherwise the call proceeds untouched.
 
 use serde_json::{json, Value};
@@ -89,18 +91,22 @@ fn normalise(agent: Agent, ev: &Value) -> Result<Option<Call>, String> {
             c.texts.push(patch);
         }
         (Agent::Claude, "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit")
-        | (Agent::Antigravity, "read_file" | "write_file" | "edit_file" | "view_file" | "write_to_file" | "replace_file_content") => {
+        | (Agent::Antigravity, "read_file" | "write_file" | "edit_file" | "view_file" | "write_to_file" | "replace_file_content" | "multi_replace_file_content") => {
             let p = s(&input, "file_path")
                 .or_else(|| s(&input, "notebook_path"))
                 .or_else(|| s(&input, "Path"))
+                .or_else(|| s(&input, "AbsolutePath"))
+                .or_else(|| s(&input, "TargetFile"))
                 .ok_or_else(|| missing("file path"))?;
             c.checks.push(("file", p.clone()));
             c.path = Some(p);
-            for k in ["content", "new_string", "new_source", "Content", "Replacement"] {
+            for k in ["content", "new_string", "new_source", "Content", "Replacement", "CodeContent", "ReplacementContent"] {
                 c.texts.extend(s(&input, k));
             }
-            if let Some(edits) = input.get("edits").and_then(Value::as_array) {
-                c.texts.extend(edits.iter().filter_map(|e| s(e, "new_string")));
+            for (list, k) in [("edits", "new_string"), ("ReplacementChunks", "ReplacementContent")] {
+                if let Some(items) = input.get(list).and_then(Value::as_array) {
+                    c.texts.extend(items.iter().filter_map(|e| s(e, k)));
+                }
             }
         }
         _ => {
@@ -280,6 +286,23 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&ask).unwrap()["decision"], "ask");
         let listing = pre_tool_use(Agent::Antigravity, &ag("list_dir", Value::Null), &r, None, false).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&listing).unwrap()["decision"], "allow");
+    }
+
+    #[test]
+    fn antigravity_file_tools_use_their_real_argument_names() {
+        // Field names as recorded in real Antigravity conversations.
+        let r = Registry::default();
+        let decision = |tool: &str, args: Value| {
+            let out = pre_tool_use(Agent::Antigravity, &ag(tool, args), &r, None, false).unwrap();
+            serde_json::from_str::<Value>(&out).unwrap()["decision"].clone()
+        };
+        assert_eq!(decision("view_file", json!({ "AbsolutePath": "/home/u/.ssh/id_ed25519" })), "ask");
+        assert_eq!(decision("view_file", json!({ "AbsolutePath": "/home/u/src/main.rs", "StartLine": 1 })), "allow");
+        assert_eq!(decision("write_to_file", json!({ "TargetFile": "/home/u/.aws/credentials", "CodeContent": "x" })), "ask");
+        assert_eq!(decision("write_to_file", json!({ "TargetFile": "/home/u/src/a.rs", "CodeContent": "fn main() {}" })), "allow");
+        assert_eq!(decision("replace_file_content", json!({ "TargetFile": "/home/u/src/a.rs", "ReplacementContent": "x" })), "allow");
+        let chunks = json!({ "TargetFile": "/home/u/src/a.rs", "ReplacementChunks": [{ "ReplacementContent": "y" }] });
+        assert_eq!(decision("multi_replace_file_content", chunks), "allow");
     }
 
     #[test]
