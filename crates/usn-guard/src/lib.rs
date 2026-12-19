@@ -463,7 +463,7 @@ mod tests {
             // 1. Drop PHP webshell
             let _ = fs::write(
                 watch_clone.join("evil.php"),
-                "<?php eval(base64_decode($_POST['p'])); ?>",
+                usn_sbk::fixtures::php_webshell(usn_sbk::fixtures::PhpSample::EvalB64PostP),
             );
             // 2. Encrypt head canary
             let high_ent: Vec<u8> = (0..4096).map(|i| ((i * 197 + 17) % 256) as u8).collect();

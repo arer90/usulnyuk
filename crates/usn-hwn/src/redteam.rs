@@ -260,13 +260,18 @@ fn unlock_tree(root: &Path) {
 }
 
 fn drill_webshell(dir: &Path, scanner: &SbkScanner) -> (bool, String) {
-    let php = dir.join("atomic_shell.php");
-    let node = dir.join("atomic_api.js");
-    let _ = fs::write(&php, "<?php system($_GET['cmd']); ?>");
-    let _ = fs::write(&node, "require('child_process').exec(req.query.cmd);");
-    let rep = scanner.scan_directory(dir, 2);
-    let has_php = rep.detections.iter().any(|d| d.rule_id == "SBK-WEBSHELL-PHP");
-    let has_node = rep.detections.iter().any(|d| d.rule_id == "SBK-WEBSHELL-NODE");
+    // Scan the samples in memory. Writing a live webshell to disk gets it quarantined
+    // by host AV (e.g. Microsoft Defender Backdoor:PHP/Perhetshell) and skews the drill.
+    let php = scanner.scan_bytes(
+        &dir.join("atomic_shell.php"),
+        &usn_sbk::fixtures::php_webshell(usn_sbk::fixtures::PhpSample::SystemGet),
+    );
+    let node = scanner.scan_bytes(
+        &dir.join("atomic_api.js"),
+        b"require('child_process').exec(req.query.cmd);",
+    );
+    let has_php = php.iter().any(|d| d.rule_id == "SBK-WEBSHELL-PHP");
+    let has_node = node.iter().any(|d| d.rule_id == "SBK-WEBSHELL-NODE");
     (
         has_php && has_node,
         format!("PHP detected={has_php}, Node detected={has_node}"),
