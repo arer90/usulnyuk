@@ -97,7 +97,8 @@ const TRUSTED_ML_GAME_EXTENSIONS: &[&str] = &[
 ];
 
 pub struct WorkloadGovernor {
-    sys: System,
+    /// `None` when the OS process/CPU view cannot be opened (sysinfo 0.40+ `System::new` is fallible).
+    sys: Option<System>,
 }
 
 impl Default for WorkloadGovernor {
@@ -108,26 +109,32 @@ impl Default for WorkloadGovernor {
 
 impl WorkloadGovernor {
     pub fn new() -> Self {
-        let mut sys = System::new();
-        sys.refresh_cpu_usage();
+        let sys = System::new().ok().map(|mut sys| {
+            sys.refresh_cpu_usage();
+            sys
+        });
         Self { sys }
     }
 
     /// Inspect live system state and return a Zero-Interference execution budget.
     pub fn assess(&mut self) -> ExecutionBudget {
-        self.sys.refresh_cpu_usage();
-        self.sys.refresh_memory();
-        self.sys.refresh_processes(ProcessesToUpdate::All, true);
+        let Some(sys) = self.sys.as_mut() else {
+            // No system view: assume a fully loaded host so background work stays throttled.
+            return Self::budget_from_signals(100.0, 100.0, Vec::new(), Vec::new());
+        };
+        sys.refresh_cpu_usage();
+        sys.refresh_memory();
+        sys.refresh_processes(ProcessesToUpdate::All, true);
 
-        let cpu_usage = self.sys.global_cpu_usage();
-        let total_mem = self.sys.total_memory().max(1) as f32;
-        let used_mem = self.sys.used_memory() as f32;
+        let cpu_usage = sys.global_cpu_usage();
+        let total_mem = sys.total_memory().max(1) as f32;
+        let used_mem = sys.used_memory() as f32;
         let mem_pct = (used_mem / total_mem) * 100.0;
 
         let mut detected_games = Vec::new();
         let mut detected_ai = Vec::new();
 
-        for proc_ in self.sys.processes().values() {
+        for proc_ in sys.processes().values() {
             let name = proc_.name().to_string_lossy().to_lowercase();
             let cmd_joined = proc_
                 .cmd()

@@ -14,6 +14,9 @@ use aes_gcm::{
     Aes256Gcm, Nonce as AesNonce,
 };
 use argon2::Argon2;
+// ascon-aead is held at 0.4: 0.5+ removed `Ascon128a` (replaced by the NIST SP 800-232
+// `AsconAead128`, a different cipher), which would break existing Tier-1 ciphertexts.
+use ascon_aead::aead::{Aead as AsconAead, KeyInit as AsconKeyInit, Payload as AsconPayload};
 use ascon_aead::{Ascon128a, Key as AsconKey, Nonce as AsconNonce};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use ed25519_dalek::{Signature as EdSignature, Signer, SigningKey, Verifier, VerifyingKey};
@@ -23,8 +26,9 @@ use fips204::ml_dsa_65;
 use fips204::traits::{SerDes as DsaSerDes, Signer as PqSigner, Verifier as PqVerifier};
 use fips205::slh_dsa_shake_128f;
 use fips205::traits::{SerDes as SlhSerDes, Signer as SlhSigner, Verifier as SlhVerifier};
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use x25519_dalek::{PublicKey as X25519Public, StaticSecret as X25519Secret};
@@ -60,7 +64,7 @@ pub struct OsEntropyProvider;
 
 impl EntropyProvider for OsEntropyProvider {
     fn fill_bytes(&self, dest: &mut [u8]) {
-        OsRng.fill_bytes(dest);
+        UnwrapErr(SysRng).fill_bytes(dest);
     }
 
     fn provider_name(&self) -> &'static str {
@@ -151,7 +155,7 @@ pub fn seal_symmetric_with_entropy(
             entropy.fill_bytes(&mut n);
             let cipher = Ascon128a::new(AsconKey::<Ascon128a>::from_slice(&subkey[..16]));
             let ct = cipher
-                .encrypt(AsconNonce::<Ascon128a>::from_slice(&n), Payload { msg: plaintext, aad })
+                .encrypt(AsconNonce::<Ascon128a>::from_slice(&n), AsconPayload { msg: plaintext, aad })
                 .map_err(|_| CryptoError::EncryptFailed)?;
             (n.to_vec(), ct)
         }
@@ -160,7 +164,7 @@ pub fn seal_symmetric_with_entropy(
             entropy.fill_bytes(&mut n);
             let cipher = XChaCha20Poly1305::new(key.into());
             let ct = cipher
-                .encrypt(XNonce::from_slice(&n), Payload { msg: plaintext, aad })
+                .encrypt(&XNonce::from(n), Payload { msg: plaintext, aad })
                 .map_err(|_| CryptoError::EncryptFailed)?;
             (n.to_vec(), ct)
         }
@@ -169,7 +173,7 @@ pub fn seal_symmetric_with_entropy(
             entropy.fill_bytes(&mut n);
             let cipher = Aes256Gcm::new(key.into());
             let ct = cipher
-                .encrypt(AesNonce::from_slice(&n), Payload { msg: plaintext, aad })
+                .encrypt(&AesNonce::from(n), Payload { msg: plaintext, aad })
                 .map_err(|_| CryptoError::EncryptFailed)?;
             (n.to_vec(), ct)
         }
@@ -214,7 +218,7 @@ pub fn open_symmetric(
             cipher
                 .decrypt(
                     AsconNonce::<Ascon128a>::from_slice(&sealed.nonce),
-                    Payload {
+                    AsconPayload {
                         msg: &sealed.ciphertext,
                         aad,
                     },
@@ -228,7 +232,8 @@ pub fn open_symmetric(
             let cipher = XChaCha20Poly1305::new(key.into());
             cipher
                 .decrypt(
-                    XNonce::from_slice(&sealed.nonce),
+                    &XNonce::try_from(sealed.nonce.as_slice())
+                        .map_err(|_| CryptoError::InvalidFormat("XChaCha20 nonce".into()))?,
                     Payload {
                         msg: &sealed.ciphertext,
                         aad,
@@ -243,7 +248,8 @@ pub fn open_symmetric(
             let cipher = Aes256Gcm::new(key.into());
             cipher
                 .decrypt(
-                    AesNonce::from_slice(&sealed.nonce),
+                    &AesNonce::try_from(sealed.nonce.as_slice())
+                        .map_err(|_| CryptoError::InvalidFormat("AES-GCM nonce".into()))?,
                     Payload {
                         msg: &sealed.ciphertext,
                         aad,
@@ -287,7 +293,7 @@ pub struct PqHybridEnvelope {
 impl HybridKemKeypair {
     /// Generate a fresh Hybrid Classical (X25519) + Post-Quantum (ML-KEM-768, FIPS 203) keypair.
     pub fn generate() -> Result<Self, CryptoError> {
-        let x25519_sk = X25519Secret::random_from_rng(OsRng);
+        let x25519_sk = X25519Secret::random_from_rng(&mut UnwrapErr(SysRng));
         let x25519_pk = X25519Public::from(&x25519_sk).to_bytes();
 
         let (ek, dk) = ml_kem_768::KG::try_keygen()
@@ -344,7 +350,7 @@ impl HybridKemKeypair {
 impl HybridKemPublicKey {
     /// Encapsulate a fresh shared secret to this hybrid public key.
     pub fn encapsulate(&self) -> Result<(HybridKemCiphertext, Zeroizing<[u8; 32]>), CryptoError> {
-        let eph_sk = X25519Secret::random_from_rng(OsRng);
+        let eph_sk = X25519Secret::random_from_rng(&mut UnwrapErr(SysRng));
         let eph_pk = X25519Public::from(&eph_sk).to_bytes();
         let peer_pk = X25519Public::from(self.x25519_pk);
         let mut x25519_ss = eph_sk.diffie_hellman(&peer_pk).to_bytes();
@@ -454,7 +460,7 @@ pub struct EncryptedSigningKeyFile {
 impl HybridSigningKeypair {
     /// Generate a Hybrid Classical (Ed25519) + Post-Quantum (ML-DSA-65, FIPS 204) signing keypair.
     pub fn generate() -> Result<Self, CryptoError> {
-        let ed_sk = SigningKey::generate(&mut OsRng);
+        let ed_sk = SigningKey::generate(&mut UnwrapErr(SysRng));
         let ed_vk = ed_sk.verifying_key().to_bytes();
         let (pq_pk, pq_sk) = ml_dsa_65::try_keygen()
             .map_err(|e| CryptoError::PostQuantumError(format!("ML-DSA-65 keygen: {e}")))?;
@@ -478,7 +484,7 @@ impl HybridSigningKeypair {
         passphrase: &[u8],
     ) -> Result<(), CryptoError> {
         let mut salt = [0u8; 32];
-        OsRng.fill_bytes(&mut salt);
+        UnwrapErr(SysRng).fill_bytes(&mut salt);
         let kek = derive_key_argon2id(passphrase, &salt)?;
 
         let ed_bytes = self.ed_sk.to_bytes();
@@ -662,7 +668,7 @@ impl ArchivalSlhKeypair {
         let pk_arr: [u8; slh_dsa_shake_128f::PK_LEN] = public_bytes
             .try_into()
             .map_err(|_| CryptoError::SignatureInvalid)?;
-        let pk = slh_dsa_shake_128f::PublicKey::try_from_bytes(&pk_arr)
+        let pk = slh_dsa_shake_128f::PublicKey::try_from_bytes(pk_arr)
             .map_err(|_| CryptoError::SignatureInvalid)?;
         let sig_arr: [u8; slh_dsa_shake_128f::SIG_LEN] = sig
             .try_into()

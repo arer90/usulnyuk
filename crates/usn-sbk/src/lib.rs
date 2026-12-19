@@ -569,7 +569,9 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// Anti-Hacking Behavioral Invariant Auditor: detects AI-polymorphic attacks via OS process lineage
 /// (e.g., nginx/node/java/postgres spawning a shell, execution from `/tmp` or `/dev/shm`).
 pub fn audit_running_processes() -> Vec<Detection> {
-    let mut sys = System::new();
+    let Ok(mut sys) = System::new() else {
+        return Vec::new();
+    };
     sys.refresh_processes(ProcessesToUpdate::All, true);
 
     let servers = [

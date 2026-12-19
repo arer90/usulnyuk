@@ -9,7 +9,7 @@
 //! 4. **Anti-AI Deception & Tarpit**: Fake diagnostic surface to exhaust autonomous hacking AI agents.
 
 use chrono::{DateTime, Utc};
-use rand::RngCore;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -72,7 +72,7 @@ pub fn deploy_traps(dir: &Path) -> Result<TrapManifest, HwnError> {
     let ts = Utc::now().timestamp();
     let wm_prefix = format!("USN-HWN-{ts}");
     let mut rnd = [0u8; 8];
-    rand::rngs::OsRng.fill_bytes(&mut rnd);
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut rnd);
     let rand_head = hex::encode(&rnd[..4]);
     let rand_tail = hex::encode(&rnd[4..8]);
 

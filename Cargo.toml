@@ -34,31 +34,31 @@ chrono = { version = "0.4", features = ["serde"] }
 hex = "0.4"
 zeroize = { version = "1.8", features = ["derive"] }
 blake3 = "1.5"
-rand = "0.8"
+rand = "0.10"
 regex = "1.10"
-walkdir = "2.5"
+walkdir = "3.1"
 rayon = "1.10"
-sysinfo = "0.33"
+sysinfo = "0.40"
 clap = { version = "4.5", features = ["derive"] }
-toml = "0.8"
+toml = "1.2"
 libc = "0.2"
 
 # Adaptive Cryptography (Light -> Standard -> NIST Post-Quantum FIPS 203/204/205)
 ascon-aead = "0.4"
-chacha20poly1305 = "0.10"
-aes-gcm = "0.10"
-argon2 = "0.5"
-x25519-dalek = { version = "2.0", features = ["static_secrets"] }
-ed25519-dalek = { version = "2.1", features = ["rand_core"] }
-fips203 = "0.4"
-fips204 = "0.4"
-fips205 = "0.4"
+chacha20poly1305 = "0.11"
+aes-gcm = "0.11"
+argon2 = "0.6"
+x25519-dalek = { version = "3.0", features = ["static_secrets"] }
+ed25519-dalek = { version = "3.0", features = ["rand_core"] }
+fips203 = "0.5"
+fips204 = "0.5"
+fips205 = "0.5"
 
 # Storage Bad-Sector Self-Healing (SIMD Reed-Solomon Erasure Coding)
 reed-solomon-simd = "3.0"
-notify = "6.1"
+notify = "9.0"
 flate2 = "1.0"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 # Internal workspace crates
 usn-crypto = { path = "crates/usn-crypto" }

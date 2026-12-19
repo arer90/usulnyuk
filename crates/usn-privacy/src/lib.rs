@@ -12,7 +12,7 @@
 //!      and JWTs before data exits to logs, webhooks, or cloud AI/MCP clients.
 //! 3. **Recursive JSON Scrubber**: Wraps `usn-mcp` responses so external LLMs never see raw PII.
 
-use rand::RngCore;
+use rand::Rng;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -51,7 +51,7 @@ pub struct PrivacyScrubber {
 impl PrivacyScrubber {
     pub fn new(mode: PrivacyMode) -> Self {
         let mut session_salt = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut session_salt);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut session_salt);
         Self::with_salt(mode, session_salt)
     }
 
