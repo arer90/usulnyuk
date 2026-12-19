@@ -376,7 +376,9 @@ fn handle_fs_event(
 
     // Real-time SBK on-write scan (AV hashes + webshell + malicious Pickle AI models)
     // plus download / first-run checks (disguised executables, risky delivery types).
-    let mut dets = if truncated { Vec::new() } else { scanner.scan_bytes(path, &bytes) };
+    // A file over the cap gets the large-file path: streamed hash and the pickle check for
+    // model files (a multi-GB checkpoint written into a watched folder is still judged).
+    let mut dets = if truncated { scanner.scan_large_file(path).0 } else { scanner.scan_bytes(path, &bytes) };
     dets.extend(usn_sbk::download::assess_bytes(path, &bytes[..bytes.len().min(SCAN_CAP)], usn_sbk::download::read_origin(path)).detections);
     let must_isolate = dets.iter().any(|d| matches!(d.level, usn_sbk::ThreatLevel::Critical | usn_sbk::ThreatLevel::High));
     if must_isolate && cfg.mode == GuardMode::Enforce {
@@ -497,14 +499,16 @@ mod tests {
             alert_webhook: None,
             deny_debugger_attach: false,
             quarantine_dir: None,
-            duration: Some(Duration::from_millis(2400)),
+            // Long enough for a slow macOS runner: self-heal, trap deployment and FSEvents
+            // delivery all have to fit inside the run (2.4 s failed twice on macOS CI).
+            duration: Some(Duration::from_millis(6000)),
         };
 
         let watch_clone = watch_dir.clone();
         let attacker = std::thread::spawn(move || {
             // Wait deterministically until guard finishes self-heal and deploys traps (avoids CI race)
             let manifest = watch_clone.join(".usn_hwn_traps.json");
-            for _ in 0..40 {
+            for _ in 0..80 {
                 if manifest.exists() {
                     break;
                 }
