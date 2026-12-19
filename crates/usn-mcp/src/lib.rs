@@ -19,7 +19,7 @@ use usn_crypto::blake3_hash;
 use usn_db::UsnDatabase;
 use usn_governor::WorkloadGovernor;
 use usn_hwn::{
-    deploy_traps, freeze_process,
+    freeze_process,
     redteam::{run_purple_team_drill, RedTeamCategory},
     resume_process, verify_traps,
 };
@@ -454,7 +454,7 @@ fn dispatch_tool_call(
                 return Err((-32001, "Tool requires --scope operator or recovery".into()));
             }
             let dir = req_str(&args, "dir")?;
-            let manifest = deploy_traps(&PathBuf::from(dir)).map_err(|e| (-32603, e.to_string()))?;
+            let manifest = usn_hwn::deploy_traps_registered(&PathBuf::from(dir)).map_err(|e| (-32603, e.to_string()))?;
             serde_json::to_value(manifest).map_err(|e| (-32603, e.to_string()))?
         }
         "usn_hwn_freeze_pid" => {

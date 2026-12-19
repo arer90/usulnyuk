@@ -21,7 +21,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use usn_db::UsnDatabase;
 use usn_governor::WorkloadGovernor;
-use usn_hwn::{deploy_traps, shannon_entropy, verify_traps, RansomwareDetector};
+use usn_hwn::{shannon_entropy, verify_traps, RansomwareDetector};
 use usn_lowlevel::apply_low_interference_priority;
 use usn_sbk::{audit_running_processes, SbkScanner};
 use usn_selfprotect::{harden_process_memory, verify_and_self_heal_from_anchor};
@@ -120,7 +120,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
     fs::create_dir_all(&cfg.watch_dir)?;
     let mut dynamic_trap_names: HashSet<String> = HashSet::new();
     if cfg.deploy_hwn_traps {
-        let manifest = deploy_traps(&cfg.watch_dir)?;
+        let manifest = usn_hwn::deploy_traps_registered(&cfg.watch_dir)?;
         for t in manifest.traps {
             if let Some(name) = Path::new(&t.path).file_name().and_then(|s| s.to_str()) {
                 dynamic_trap_names.insert(name.to_string());
@@ -460,6 +460,8 @@ mod tests {
         let log_file = base.join("incidents.ndjson");
         let db_file = base.join("guard.db");
         fs::create_dir_all(&watch_dir).unwrap();
+        // Keep the tripwire registry of deployed decoys out of the real profile.
+        std::env::set_var("USN_HOME", base.join("usn_home"));
 
         let original_defender = b"USULNYUK-DEFENDER-IMAGE-TRUSTED".repeat(128);
         fs::write(&defender_sim, &original_defender).unwrap();

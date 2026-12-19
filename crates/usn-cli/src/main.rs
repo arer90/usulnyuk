@@ -11,6 +11,7 @@
 //! - `usn bench`: End-to-End Multidisciplinary Security & Performance Proof Suite
 
 mod hook;
+mod selfpin;
 use anyhow::Result;
 use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -315,6 +316,12 @@ enum Commands {
         #[command(subcommand)]
         cmd: IntegrityCmd,
     },
+    /// Pin or verify the hash of this usn binary (checked by hooks and the MCP server)
+    #[command(name = "self")]
+    SelfCheck {
+        #[command(subcommand)]
+        cmd: SelfCmd,
+    },
     /// Pre-execution hooks that enforce the SBK agent firewall inside AI coding agents
     Hook {
         #[command(subcommand)]
@@ -437,11 +444,25 @@ enum IntegrityCmd {
     },
 }
 
+// Variant names are the CLI subcommands (claude-pre-tool-use, codex-pre-tool-use, ...).
+#[allow(clippy::enum_variant_names)]
 #[derive(Subcommand)]
 enum HookCmd {
     /// Claude Code `PreToolUse` hook: reads the event on stdin, asks for approval on flagged calls
-    /// (set USN_HOOK_MODE=deny to block instead). Prints nothing for allowed calls.
+    /// (set USN_HOOK_MODE=deny to block instead), always denies HWN decoy access. Silent when allowed.
     ClaudePreToolUse,
+    /// Codex `PreToolUse` hook (Codex has no "ask" yet, so flagged calls are denied)
+    CodexPreToolUse,
+    /// Antigravity `PreToolUse` hook (always prints a decision, since Antigravity fails open)
+    AntigravityPreToolUse,
+}
+
+#[derive(Subcommand)]
+enum SelfCmd {
+    /// Record the hash of this binary (run right after a verified install or upgrade)
+    Pin,
+    /// Compare this binary with the pin. Exit: 0 match, 1 not pinned, 2 mismatch
+    Verify,
 }
 
 #[derive(Subcommand)]
@@ -791,6 +812,7 @@ enum AiTargetArg {
     ClaudeCode,
     Gemini,
     Antigravity,
+    Codex,
     Cursor,
     Hermes,
     Skill,
@@ -804,6 +826,7 @@ impl From<AiTargetArg> for setup_ai::AiTarget {
             AiTargetArg::ClaudeCode => setup_ai::AiTarget::ClaudeCode,
             AiTargetArg::Gemini => setup_ai::AiTarget::Gemini,
             AiTargetArg::Antigravity => setup_ai::AiTarget::Antigravity,
+            AiTargetArg::Codex => setup_ai::AiTarget::Codex,
             AiTargetArg::Cursor => setup_ai::AiTarget::Cursor,
             AiTargetArg::Hermes => setup_ai::AiTarget::Hermes,
             AiTargetArg::Skill => setup_ai::AiTarget::Skill,
@@ -1054,7 +1077,7 @@ fn main() -> Result<()> {
         },
         Commands::Hwn { cmd } => match cmd {
             HwnCmd::DeployTraps { dir } => {
-                let manifest = deploy_traps(&dir)?;
+                let manifest = usn_hwn::deploy_traps_registered(&dir)?;
                 println!("{}", serde_json::to_string_pretty(&manifest)?);
             }
             HwnCmd::VerifyTraps { dir } => {
@@ -1730,19 +1753,47 @@ fn main() -> Result<()> {
                 });
             }
         },
+        Commands::SelfCheck { cmd } => {
+            let path = selfpin::pin_path().ok_or_else(|| anyhow::anyhow!("no home directory (set USN_HOME)"))?;
+            match cmd {
+                SelfCmd::Pin => {
+                    let p = selfpin::pin(&path)?;
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "pinned": p, "pin_file": path.display().to_string() }))?);
+                }
+                SelfCmd::Verify => {
+                    let (state, why) = selfpin::verify(&path)?;
+                    println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "state": state, "detail": why, "pin_file": path.display().to_string() }))?);
+                    std::process::exit(match state {
+                        selfpin::SelfState::Match => 0,
+                        selfpin::SelfState::NotPinned => 1,
+                        selfpin::SelfState::Mismatch => 2,
+                    });
+                }
+            }
+        }
         Commands::Hook { cmd } => match cmd {
-            HookCmd::ClaudePreToolUse => {
+            HookCmd::ClaudePreToolUse | HookCmd::CodexPreToolUse | HookCmd::AntigravityPreToolUse => {
                 use std::io::Read;
+                let agent = match cmd {
+                    HookCmd::ClaudePreToolUse => hook::Agent::Claude,
+                    HookCmd::CodexPreToolUse => hook::Agent::Codex,
+                    HookCmd::AntigravityPreToolUse => hook::Agent::Antigravity,
+                };
                 let mut buf = String::new();
-                std::io::stdin().take(1024 * 1024).read_to_string(&mut buf)?;
+                let _ = std::io::stdin().take(1024 * 1024).read_to_string(&mut buf);
                 let deny = std::env::var("USN_HOOK_MODE").is_ok_and(|v| v == "deny");
-                if let Some(out) = hook::claude_pre_tool_use(&buf, deny) {
+                let registry = usn_sbk::tripwire::Registry::load_default();
+                let self_problem = selfpin::problem();
+                if let Some(out) = hook::pre_tool_use(agent, &buf, &registry, self_problem.as_deref(), deny) {
                     println!("{out}");
                 }
             }
         },
         Commands::Mcp { cmd } => match cmd {
             McpCmd::Serve { scope, privacy } => {
+                if let Some(p) = selfpin::problem() {
+                    eprintln!("usulnyuk self-check WARNING: {p}. Verify the install, then run `usn self pin`.");
+                }
                 let s = match scope {
                     ScopeArg::Readonly => McpScope::Readonly,
                     ScopeArg::Operator => McpScope::Operator,

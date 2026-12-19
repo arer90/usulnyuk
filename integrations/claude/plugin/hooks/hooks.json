@@ -1,9 +1,9 @@
 {
-  "description": "Runs the local usn SBK agent firewall before each tool call; flagged calls ask for approval (USN_HOOK_MODE=deny blocks them).",
+  "description": "Runs the local usn SBK agent firewall and HWN decoy tripwire before each tool call; flagged calls ask for approval (USN_HOOK_MODE=deny blocks them), decoy access is always denied.",
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit",
+        "matcher": "Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit|WebFetch|mcp__.*",
         "hooks": [
           { "type": "command", "command": "usn hook claude-pre-tool-use", "timeout": 5 }
         ]
