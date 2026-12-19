@@ -8,6 +8,12 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 ## [Unreleased]
 
 ### Security
+- Agent firewall v3 closes bypasses that hid the program or target in a variable or alias
+  (`R=rm; $R -rf ~`), downloaded a file and then ran it (`curl -o f … && bash f`), or used
+  interpreter APIs (`shutil.rmtree`, `subprocess.run([...])`, `fs.rmSync`, `exec(urlopen(…))`).
+  Hooks now ask (Codex: warn) instead of allowing a call they cannot read, and Antigravity's
+  `view_file` / `write_to_file` / `replace_file_content` arguments are actually checked.
+  ([#16](https://github.com/arer90/usulnyuk/pull/16))
 - Pickle models are judged by the imports a load would run, not by byte substrings. An opcode
   walker covers protocols 0–5, memoized `STACK_GLOBAL`, dotted names, EXT opcodes and multi-pickle
   `torch.save` files. Pickles are found by content whatever the file is named; a pickle saved as
