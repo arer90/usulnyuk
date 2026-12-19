@@ -1,0 +1,75 @@
+# Changelog
+
+All notable changes to Usulnyuk (`usn`) are recorded here. The format follows
+[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/) (while in 0.y.z, the minor version is raised for
+each release). Goals and engine roles are in [VISION.md](VISION.md).
+
+## [Unreleased]
+
+### Security
+- Pickle models are judged by the imports a load would run, not by byte substrings. An opcode
+  walker covers protocols 0–5, memoized `STACK_GLOBAL`, dotted names, EXT opcodes and multi-pickle
+  `torch.save` files. Pickles are found by content whatever the file is named; a pickle saved as
+  `.safetensors`/`.json` is reported as `SBK-AI-MODEL-DISGUISED`, and ZIP entries over 64 MiB as
+  `SBK-AI-MODEL-UNINSPECTED`. On the project's probe set, detections went from 11/37 to 37/37.
+  ([#12](https://github.com/arer90/usulnyuk/pull/12))
+- The scan cache is invalidated when the rules or threat hashes change, so a file cached as clean
+  is rescanned against new rules. ([#11](https://github.com/arer90/usulnyuk/pull/11))
+- Agent hooks for Codex and Antigravity, an HWN decoy tripwire that blocks agents touching decoys,
+  and `usn self pin` / `usn self verify`. ([#10](https://github.com/arer90/usulnyuk/pull/10))
+
+### Added
+- `mcp` and `dashboard` Cargo features. The default build still has every command;
+  `--no-default-features` gives a smaller build without MCP and the web UI.
+  ([#13](https://github.com/arer90/usulnyuk/pull/13))
+- Published intel publisher key and documented `usn intel update`.
+  ([#9](https://github.com/arer90/usulnyuk/pull/9))
+- `VISION.md` (goals, SBK/HWN roles, conflict rules), this changelog, and categorized release
+  notes (`.github/release.yml`).
+
+### Changed
+- Byte search uses `memchr::memmem`. Scanning 300 x 1 MB files went from 6.06 s to 0.53 s
+  (Apple silicon, release build) with identical detections.
+  ([#14](https://github.com/arer90/usulnyuk/pull/14))
+- Each file is read once per scan and per guard event, and the guard reads at most 16 MiB of a
+  file. A 300 MB file in a watched folder no longer loads whole (peak RSS 426 MB → 103 MB).
+  ([#14](https://github.com/arer90/usulnyuk/pull/14))
+- Documentation states engine roles and performance as measured, not as "ultra-light".
+
+### Fixed
+- A byte search in the download check panicked on an empty needle.
+  ([#14](https://github.com/arer90/usulnyuk/pull/14))
+- `usn guard`, README and SECURITY.md no longer claim ransomware writers are frozen: file events
+  carry no writer PID, so bursts are detected and logged, and the incident says "not frozen". The
+  Linux fanotify module is not yet wired into `usn guard`.
+  ([#14](https://github.com/arer90/usulnyuk/pull/14))
+
+## [0.2.0] - 2026-12-19
+
+### Added
+- Download and untrusted-file checks before they run. ([#6](https://github.com/arer90/usulnyuk/pull/6))
+- Signed integrity baseline to catch and undo tampered app files. ([#7](https://github.com/arer90/usulnyuk/pull/7))
+- Intel pack rollback/expiry protection and `usn intel update`. ([#8](https://github.com/arer90/usulnyuk/pull/8))
+
+### Changed
+- Agent firewall rewritten as a shell-aware behavioral analyzer. ([#2](https://github.com/arer90/usulnyuk/pull/2))
+- The local `usn` is the real engine; the public server is a demo. ([#5](https://github.com/arer90/usulnyuk/pull/5))
+- PHP webshell test samples moved into encoded fixtures. ([#1](https://github.com/arer90/usulnyuk/pull/1))
+
+### Security
+- Bearer auth, rate limits and size caps on the public endpoint. ([#3](https://github.com/arer90/usulnyuk/pull/3))
+
+## [0.1.1] - 2026-12-16
+
+No release notes were written for this version; see the
+[commit comparison](https://github.com/arer90/usulnyuk/compare/v0.1.0...v0.1.1).
+
+## [0.1.0] - 2026-12-16
+
+First public release.
+
+[Unreleased]: https://github.com/arer90/usulnyuk/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/arer90/usulnyuk/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/arer90/usulnyuk/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/arer90/usulnyuk/releases/tag/v0.1.0

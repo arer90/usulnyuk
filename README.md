@@ -1,6 +1,6 @@
 # Usulnyuk (`usn`) · 어슬녘
 
-Ultra-light, self-defending, offline-first Rust antivirus and security engine built for **servers**, **developers**, **AI hosts**, and **everyday users**.  
+Lightweight (one ~3.5 MB binary), self-defending, offline-first Rust antivirus and security engine built for **servers**, **developers**, **AI hosts**, and **everyday users**. Goals, engine roles and how performance is measured: [VISION.md](VISION.md). Changes per release: [CHANGELOG.md](CHANGELOG.md).  
 Licensed under **Apache-2.0** — free for personal and commercial use.
 
 - **Single Binary**: ~3.3 MB (macOS) / ~4.0 MB (Windows) / ~4.8 MB (static Linux `musl`)
@@ -13,16 +13,16 @@ Licensed under **Apache-2.0** — free for personal and commercial use.
 ## Core Capabilities
 
 1. **Self-Protection First (`usn sp`)**: Post-Quantum (`Ed25519 + ML-DSA-65`) pinned-key self-attestation, OS WORM immutable locking (`UF_IMMUTABLE` / `FS_IMMUTABLE_FL`), Reed-Solomon Golden Anchor self-healing, `mlock` + guard-page secret vault, `RLIMIT_CORE=0`, and `systemd`/`launchd` watchdogs.
-2. **SBK · Saebyeok (`usn sbk`) — Antivirus, Quarantine & AI Defense**:
-   - Fast BLAKE3 hash matching, pure-Rust `.yar` YARA engine, webshell/miner/prompt-injection detection, and raw + ZIP-DEFLATE PyTorch `.pt`/`.pkl` Pickle RCE scanning.
+2. **SBK · Saebyeok (`usn sbk`) — Antivirus, Firewall & Recovery** (blocks and restores):
+   - Fast BLAKE3 hash matching, pure-Rust `.yar` YARA engine, webshell/miner/prompt-injection detection, and PyTorch `.pt`/`.pkl` Pickle scanning that lists every import a load would run (raw and ZIP-DEFLATE), finds pickles by content whatever the file is named, and flags a pickle disguised as `.safetensors`/`.json`.
    - **Encrypted Quarantine & 1-Click Rollback**: Isolates detected malware into AES-256-GCM encrypted boxes (`--quarantine`) and restores false positives losslessly (`usn sbk rollback`).
    - Live process behavioral audit (`memfd:`/`(deleted)` fileless exec, server→shell RCE) and AI Agent/MCP firewall.
-3. **HWN · Hwanghon (`usn hwn`) — Deception, Ransomware Freeze & Built-in Red-Team**:
+3. **HWN · Hwanghon (`usn hwn`) — Deception, Detection & Built-in Red-Team** (watches, deceives, tests; leaves file changes to SBK):
    - Host-unique CSPRNG randomized stealth canaries & watermarked honey-tokens.
    - Zero-day ransomware Shannon-entropy + write-burst detector (validates real `.safetensors`/`.gguf` headers to block extension spoofing without disrupting AI training). `usn guard` detects and logs bursts; freezing the writer (`SIGSTOP`) needs its PID, which plain file events do not give, so it is not yet done in `usn guard`. `usn hwn freeze <pid>` freezes a process on demand.
    - Cloaked Original Value Masking Vault + kernel-verified `SO_PEERCRED`/`LOCAL_PEERPID` secret broker.
    - Built-in safe sandboxed 12-scenario MITRE ATT&CK + OWASP Agentic AI Red-Team drill (`usn hwn redteam run`).
-4. **Adaptive Crypto, Bad-Sector Self-Healing & WORM Backup (`usn crypto`, `usn storage`, `usn backup`)**:
+4. **Adaptive Crypto, Bad-Sector Self-Healing & WORM Backup (`usn crypto`, `usn storage`, `usn backup`)** — storage healing and backups are SBK's recovery side:
    - Light (`ASCON-128a`, `XChaCha20-Poly1305`, `BLAKE3`) → Standard (`AES-256-GCM`, `Argon2id`) → NIST PQC Hybrid (`ML-KEM-768`, `ML-DSA-65`, `SLH-DSA`).
    - Reed-Solomon SIMD parity (`USNFEC01`) healing up to 25% destroyed sectors, plus deduplicated PQC-signed WORM backups and `.usnbak` air-gap bundles.
 5. **Lightweight Updates & Optional AI/MCP (`usn intel`, `usn mcp`, `usn dashboard`, `usn setup-ai`)**:
@@ -46,9 +46,9 @@ usulnyuk/
 ├── crates/
 │   ├── usn-cli/                # Single `usn` CLI, 4-role auto-launcher, `usn top` TUI, `setup-ai`
 │   ├── usn-sbk/                # SBK (새벽): AV, YARA, Pickle/ZIP `.pt` scanner, quarantine/rollback, agent firewall
-│   ├── usn-hwn/                # HWN (황혼): randomized canaries, SIGSTOP freezer, cloaking broker, 12-drill red-team
+│   ├── usn-hwn/                # HWN (황혼): randomized canaries, entropy burst detector, on-demand SIGSTOP, cloaking broker, 12-drill red-team
 │   ├── usn-selfprotect/        # PQC pinned attestation, WORM immutable lock, Golden Anchor self-healing
-│   ├── usn-guard/              # Real-time daemon, Linux fanotify pre-exec hook, opt-in scrubbed alert webhooks
+│   ├── usn-guard/              # Real-time daemon, opt-in scrubbed alert webhooks; Linux fanotify module not yet wired in
 │   ├── usn-intel/              # Pure-Rust `.yar` engine, MalwareBazaar/OSV feed compiler, `.usnpack`, AI rule gate
 │   ├── usn-db/                 # Embedded zero-server SQLite WAL DB (hashes, CVEs, scan cache, incidents)
 │   ├── usn-crypto/             # Light (ASCON/XChaCha20) -> Standard (AES-GCM) -> NIST PQC (FIPS 203/204/205)

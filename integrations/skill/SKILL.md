@@ -1,6 +1,6 @@
 ---
 name: usulnyuk-security
-description: Operate Usulnyuk (`usn`) — ultra-light SBK (Saebyeok) antivirus/AI-model/agent firewall and HWN (Hwanghon) deception/red-team/ransomware containment engine via CLI or MCP.
+description: Operate Usulnyuk (`usn`) — lightweight SBK (Saebyeok) antivirus/AI-model/agent firewall/recovery and HWN (Hwanghon) deception/detection/red-team engine via CLI or MCP.
 ---
 
 # Usulnyuk (`usn`) Universal AI Agent Skill
