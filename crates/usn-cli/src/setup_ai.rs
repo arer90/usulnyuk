@@ -571,7 +571,17 @@ mod tests {
             detected_only: true,
         })
         .unwrap();
-        assert_eq!(det_only.actions.len(), 2); // claude-code-mcp + claude-code-skill only!
+        // Only Claude Code is detected: its MCP entry, pre-tool-use hook and skill.
+        // Claude Desktop is left out: on Windows its config sits under the real %APPDATA%,
+        // outside home_override, so it is found only on machines that have it installed.
+        let mut det_platforms: Vec<&str> = det_only
+            .actions
+            .iter()
+            .map(|a| a.platform.as_str())
+            .filter(|p| *p != "claude-desktop")
+            .collect();
+        det_platforms.sort_unstable();
+        assert_eq!(det_platforms, ["claude-code-hook", "claude-code-mcp", "claude-code-skill"]);
 
         // 2. Real apply preserves existing-db, creates backup, and installs SKILL.md
         let applied = run_setup_ai(SetupAiOptions {
