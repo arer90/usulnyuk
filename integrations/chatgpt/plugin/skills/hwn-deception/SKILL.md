@@ -1,18 +1,13 @@
 ---
 name: hwn-deception
-description: Use when demonstrating or designing Usulnyuk's HWN (Hwanghon / 황혼) cloaked original-value masking, watermarked decoys against hijacked AI agents, or stealth ransomware canary trap defenses.
+description: Use when demonstrating Usulnyuk's HWN (Hwanghon / 황혼) cloaked original-value masking, where hijacked agents receive watermarked decoys instead of real secrets.
 ---
 
-# HWN (Hwanghon / 황혼) — Cloaked Value Masking and Deception
+# HWN (Hwanghon / 황혼) — Deception Masking Demo
 
-**HWN (Hwanghon)** is the active deception half of Usulnyuk: hiding genuine original values from untrusted or hijacked callers, feeding traceable watermarked decoys to attackers, and freezing ransomware via randomized stealth canary traps.
+1. Call `usn_hwn_cloak_demo` to show a trusted caller receiving the real sample value and a hijacked agent receiving a watermarked decoy.
+2. Explain that decoys never work on real services and that every decoy hand-out is logged, so it raises an alert instead of misleading the owner.
 
-## Workflow
+## Data rule
 
-1. **Run the Cloaked Masking Demonstration (`usn_hwn_cloak_demo`)**
-   - Call `usn_hwn_cloak_demo` to show side-by-side how a trusted local caller accesses the authentic original value while an untrusted or prompt-injected AI agent receives a realistic, watermarked decoy instead.
-2. **Explain the Deception Strategy**
-   - Summarize how cloaked masking prevents silent credential and data theft even if an AI session is compromised.
-   - Outline how decoy watermarks enable rapid forensic attribution when leaked externally.
-3. **Local Stealth Canary Deployment**
-   - For deploying randomized local ransomware canary traps and automated process containment on workstations or servers, refer users to the official Usulnyuk documentation at https://github.com/arer90/usulnyuk#readme.
+The connected server is a public demo. It runs the real engine only on built-in samples and does not accept user data. Never send the user's commands, logs, rules, file contents, secrets or personal data to any tool. For real checks, point the user to the local `usn` binary, which keeps everything on their machine (`usn_local_setup` returns the commands).

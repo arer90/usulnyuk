@@ -1615,6 +1615,7 @@ dependencies = [
  "usn-db",
  "usn-governor",
  "usn-hwn",
+ "usn-intel",
  "usn-privacy",
  "usn-sbk",
  "usn-selfprotect",

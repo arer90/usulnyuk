@@ -18,3 +18,4 @@ usn-selfprotect.workspace = true
 usn-backup.workspace = true
 usn-sbk.workspace = true
 usn-hwn.workspace = true
+usn-intel.workspace = true
