@@ -339,6 +339,61 @@ pub struct OfflineUpdatePackPayload {
     pub issued_at: DateTime<Utc>,
     pub db_payload: ThreatBundlePayload,
     pub yara_files: Vec<YaraRuleBundleFile>,
+    /// Monotonic release number. A client refuses any pack whose sequence is not higher than the
+    /// last one it applied (rollback / replay protection). 0 = legacy pack without a sequence.
+    /// Omitted from the signed bytes when 0 so packs signed before this field still verify.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sequence: u64,
+    /// After this time the pack is refused (freeze protection: an attacker cannot keep a
+    /// client on old rules forever by replaying the last good pack).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// Release metadata for [`export_offline_update_pack_with`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PackRelease {
+    /// Defaults to the issue time in Unix seconds, which only ever grows.
+    pub sequence: Option<u64>,
+    /// Validity window in days; `None` or `Some(0)` = no expiry.
+    pub valid_days: Option<u32>,
+}
+
+/// What a client last applied, kept next to its database so older packs are refused.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PackState {
+    pub last_sequence: u64,
+    pub last_version: String,
+    pub applied_at: Option<DateTime<Utc>>,
+}
+
+impl PackState {
+    pub fn load(path: &Path) -> Result<Option<Self>, IntelError> {
+        match fs::read(path) {
+            Ok(raw) => serde_json::from_slice(&raw)
+                .map(Some)
+                .map_err(|e| IntelError::FeedParse(format!("corrupt pack state {}: {e}", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Write via a temporary file and rename so a crash never leaves a half-written state.
+    pub fn save(&self, path: &Path) -> Result<(), IntelError> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(self).map_err(|e| IntelError::FeedParse(e.to_string()))?)?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -356,6 +411,13 @@ pub struct OfflineUpdateApplyReport {
     pub yara_files_written: usize,
     pub yara_rules_validated: usize,
     pub pinned_key_enforced: bool,
+    #[serde(default)]
+    pub sequence: u64,
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+    /// True when a state file was used to refuse older or replayed packs.
+    #[serde(default)]
+    pub rollback_protected: bool,
 }
 
 /// Export a single Post-Quantum (`Ed25519 + ML-DSA-65`) signed `.usnpack` containing
@@ -366,6 +428,18 @@ pub fn export_offline_update_pack(
     pack_version: &str,
     out_path: &Path,
     signer: &HybridSigningKeypair,
+) -> Result<SignedOfflineUpdatePack, IntelError> {
+    export_offline_update_pack_with(db, yara_dir, pack_version, out_path, signer, PackRelease::default())
+}
+
+/// Like [`export_offline_update_pack`], with a release sequence and expiry baked into the signed payload.
+pub fn export_offline_update_pack_with(
+    db: &UsnDatabase,
+    yara_dir: Option<&Path>,
+    pack_version: &str,
+    out_path: &Path,
+    signer: &HybridSigningKeypair,
+    release: PackRelease,
 ) -> Result<SignedOfflineUpdatePack, IntelError> {
     let tmp_bundle = std::env::temp_dir().join(format!(
         "usn_pack_tmp_{}_{}.usndb",
@@ -409,11 +483,17 @@ pub fn export_offline_update_pack(
         }
     }
 
+    let issued_at = Utc::now();
     let payload = OfflineUpdatePackPayload {
         pack_version: pack_version.to_string(),
-        issued_at: Utc::now(),
+        issued_at,
         db_payload: signed_db.payload,
         yara_files,
+        sequence: release.sequence.unwrap_or(issued_at.timestamp().max(1) as u64),
+        expires_at: release
+            .valid_days
+            .filter(|d| *d > 0)
+            .map(|d| issued_at + chrono::Duration::days(i64::from(d))),
     };
     let canonical = serde_json::to_vec(&payload)
         .map_err(|e| IntelError::FeedParse(format!("serialize pack: {e}")))?;
@@ -447,6 +527,20 @@ pub fn apply_offline_update_pack(
     yara_out_dir: Option<&Path>,
     trusted_key: Option<&HybridVerifyKey>,
 ) -> Result<OfflineUpdateApplyReport, IntelError> {
+    apply_offline_update_pack_checked(pack_path, db, yara_out_dir, trusted_key, None, Utc::now())
+}
+
+/// Verify and apply a pack, refusing expired packs, packs issued implausibly far in the future,
+/// and — when `state_path` is given — any pack not newer than the last one applied.
+/// The state file is updated only after everything was applied.
+pub fn apply_offline_update_pack_checked(
+    pack_path: &Path,
+    db: &mut UsnDatabase,
+    yara_out_dir: Option<&Path>,
+    trusted_key: Option<&HybridVerifyKey>,
+    state_path: Option<&Path>,
+    now: DateTime<Utc>,
+) -> Result<OfflineUpdateApplyReport, IntelError> {
     let raw = fs::read(pack_path)?;
     let pack: SignedOfflineUpdatePack = serde_json::from_slice(&raw)
         .map_err(|e| IntelError::FeedParse(format!("Invalid .usnpack JSON: {e}")))?;
@@ -473,6 +567,35 @@ pub fn apply_offline_update_pack(
                     .into(),
             )
         })?;
+
+    // Freshness and rollback checks run only on signed (authentic) metadata.
+    let p = &pack.payload;
+    if let Some(exp) = p.expires_at {
+        if now > exp {
+            return Err(IntelError::FeedParse(format!(
+                "EXPIRED PACK: `{}` expired at {exp}; fetch a current pack",
+                p.pack_version
+            )));
+        }
+    }
+    if p.issued_at > now + chrono::Duration::days(1) {
+        return Err(IntelError::FeedParse(format!(
+            "pack `{}` claims to be issued in the future ({}); check the system clock",
+            p.pack_version, p.issued_at
+        )));
+    }
+    let prior = match state_path {
+        Some(sp) => PackState::load(sp)?,
+        None => None,
+    };
+    if let Some(prev) = &prior {
+        if p.sequence <= prev.last_sequence {
+            return Err(IntelError::FeedParse(format!(
+                "ROLLBACK/REPLAY REFUSED: pack `{}` (sequence {}) is not newer than the applied `{}` (sequence {})",
+                p.pack_version, p.sequence, prev.last_version, prev.last_sequence
+            )));
+        }
+    }
 
     // Validate all YARA files + filenames BEFORE writing anything to disk (prevents path traversal & broken rules)
     let mut yara_rules_validated = 0usize;
@@ -515,7 +638,19 @@ pub fn apply_offline_update_pack(
         }
     }
 
+    if let Some(sp) = state_path {
+        PackState {
+            last_sequence: pack.payload.sequence,
+            last_version: pack.payload.pack_version.clone(),
+            applied_at: Some(now),
+        }
+        .save(sp)?;
+    }
+
     Ok(OfflineUpdateApplyReport {
+        sequence: pack.payload.sequence,
+        expires_at: pack.payload.expires_at,
+        rollback_protected: state_path.is_some(),
         pack_version: pack.payload.pack_version,
         hashes_applied: pack.payload.db_payload.malware_hashes.len(),
         cves_applied: pack.payload.db_payload.cve_advisories.len(),
@@ -794,6 +929,64 @@ rule Bad_Hallucinated_Rule
         assert!(good.accepted);
         assert_eq!(good.false_positive_hits, 0);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pack_rollback_replay_expiry_and_legacy_signatures() {
+        let dir = std::env::temp_dir().join(format!("usn_pack_seq_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut src = UsnDatabase::open_in_memory().unwrap();
+        src.seed_defaults().unwrap();
+        let signer = HybridSigningKeypair::generate().unwrap();
+        let state = dir.join("pack.state.json");
+        let mk = |name: &str, seq: u64, days: Option<u32>| {
+            let p = dir.join(name);
+            export_offline_update_pack_with(&src, None, name, &p, &signer, PackRelease { sequence: Some(seq), valid_days: days }).unwrap();
+            p
+        };
+        let old = mk("old", 100, Some(14));
+        let new = mk("new", 200, Some(14));
+        let now = Utc::now();
+        let mut db = UsnDatabase::open_in_memory().unwrap();
+        let apply = |db: &mut UsnDatabase, p: &Path, at| {
+            apply_offline_update_pack_checked(p, db, None, Some(&signer.public), Some(&state), at)
+        };
+
+        let r = apply(&mut db, &new, now).unwrap();
+        assert_eq!(r.sequence, 200);
+        assert!(r.rollback_protected);
+        // Downgrade to an older, validly signed pack is refused.
+        assert!(apply(&mut db, &old, now).unwrap_err().to_string().contains("ROLLBACK"));
+        // Replaying the same pack is refused.
+        assert!(apply(&mut db, &new, now).is_err());
+        // Expired packs are refused even when newer.
+        let newer = mk("newer", 300, Some(1));
+        assert!(apply(&mut db, &newer, now + chrono::Duration::days(2)).unwrap_err().to_string().contains("EXPIRED"));
+        assert_eq!(PackState::load(&state).unwrap().unwrap().last_sequence, 200);
+        assert!(apply(&mut db, &newer, now).is_ok());
+
+        // Tampering with the sequence breaks the signature.
+        let mut forged: SignedOfflineUpdatePack = serde_json::from_slice(&fs::read(&old).unwrap()).unwrap();
+        forged.payload.sequence = 999;
+        let forged_path = dir.join("forged");
+        fs::write(&forged_path, serde_json::to_vec(&forged).unwrap()).unwrap();
+        assert!(apply(&mut db, &forged_path, now).is_err());
+
+        // A pack signed before sequence/expiry existed (fields absent) still verifies.
+        let mut legacy: SignedOfflineUpdatePack = serde_json::from_slice(&fs::read(&old).unwrap()).unwrap();
+        legacy.payload.sequence = 0;
+        legacy.payload.expires_at = None;
+        legacy.signature = signer.sign(&serde_json::to_vec(&legacy.payload).unwrap()).unwrap();
+        let legacy_json = serde_json::to_string(&legacy).unwrap();
+        assert!(!legacy_json.contains("\"sequence\"") && !legacy_json.contains("expires_at"));
+        let legacy_path = dir.join("legacy");
+        fs::write(&legacy_path, legacy_json).unwrap();
+        let mut fresh = UsnDatabase::open_in_memory().unwrap();
+        assert!(apply_offline_update_pack(&legacy_path, &mut fresh, None, Some(&signer.public)).is_ok());
+        // ...but never as a downgrade once sequenced packs were applied.
+        assert!(apply(&mut db, &legacy_path, now).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

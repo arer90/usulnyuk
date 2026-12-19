@@ -32,9 +32,12 @@ use usn_guard::{
     GuardConfig, GuardIncident, GuardMode,
 };
 use usn_intel::{
-    apply_offline_update_pack, compile_feeds_to_signed_bundle, export_offline_update_pack,
-    validate_ai_proposed_yara,
+    apply_offline_update_pack_checked, compile_feeds_to_signed_bundle, export_offline_update_pack_with,
+    validate_ai_proposed_yara, PackRelease,
 };
+
+/// Public channel for signed intel packs (hashes and rules only, never samples).
+const DEFAULT_INTEL_URL: &str = "https://github.com/arer90/usulnyuk/releases/download/intel-latest/latest.usnpack";
 
 mod launcher;
 mod setup_ai;
@@ -852,6 +855,12 @@ enum IntelCmd {
         out: PathBuf,
         #[arg(long, default_value = "2026.12-offline")]
         version: String,
+        /// Release number clients use to refuse older packs (default: issue time in Unix seconds)
+        #[arg(long)]
+        sequence: Option<u64>,
+        /// Days until clients refuse the pack as stale (0 = never)
+        #[arg(long, default_value_t = 14)]
+        valid_days: u32,
         #[arg(long)]
         signing_key: Option<PathBuf>,
         #[arg(long)]
@@ -867,6 +876,25 @@ enum IntelCmd {
         yara_out_dir: Option<PathBuf>,
         #[arg(long)]
         pinned_key: Option<PathBuf>,
+        /// Rollback-protection state (default: <db>.packstate.json)
+        #[arg(long)]
+        state: Option<PathBuf>,
+    },
+    /// Download the latest signed pack over HTTPS and apply it. The pinned key is required; the
+    /// signature, expiry and rollback checks run locally, so the download channel needs no trust.
+    Update {
+        /// HTTPS URL or local file of the pack
+        #[arg(long, default_value = DEFAULT_INTEL_URL)]
+        from: String,
+        /// Publisher public key (`*.pub.json`); or set USN_INTEL_PINNED_KEY
+        #[arg(long)]
+        pinned_key: Option<PathBuf>,
+        #[arg(long, default_value = "./usulnyuk.db")]
+        db: PathBuf,
+        #[arg(long)]
+        yara_out_dir: Option<PathBuf>,
+        #[arg(long)]
+        state: Option<PathBuf>,
     },
     /// Deterministic safety gate: verify an AI-proposed `.yar` rule before accepting (syntax + false-positive check)
     VerifyRule { path: PathBuf },
@@ -1248,6 +1276,8 @@ fn main() -> Result<()> {
                 yara_dir,
                 out,
                 version,
+                sequence,
+                valid_days,
                 signing_key,
                 key_passphrase_file,
             } => {
@@ -1256,12 +1286,13 @@ fn main() -> Result<()> {
                     signing_key.as_deref(),
                     key_passphrase_file.as_deref(),
                 )?;
-                let pack = export_offline_update_pack(
+                let pack = export_offline_update_pack_with(
                     &database,
                     yara_dir.as_deref(),
                     &version,
                     &out,
                     &signer,
+                    PackRelease { sequence, valid_days: Some(valid_days) },
                 )?;
                 println!(
                     "{}",
@@ -1271,6 +1302,8 @@ fn main() -> Result<()> {
                         "hashes": pack.payload.db_payload.malware_hashes.len(),
                         "cves": pack.payload.db_payload.cve_advisories.len(),
                         "yara_files": pack.payload.yara_files.len(),
+                        "sequence": pack.payload.sequence,
+                        "expires_at": pack.payload.expires_at,
                         "pqc_signed": true
                     }))?
                 );
@@ -1280,16 +1313,41 @@ fn main() -> Result<()> {
                 db,
                 yara_out_dir,
                 pinned_key,
+                state,
             } => {
                 let mut database = UsnDatabase::open(&db)?;
                 let pinned = load_optional_pinned_key(pinned_key.as_deref())?;
-                let rep = apply_offline_update_pack(
+                let state = state.unwrap_or_else(|| pack_state_path(&db));
+                let rep = apply_offline_update_pack_checked(
                     &pack,
                     &mut database,
                     yara_out_dir.as_deref(),
                     pinned.as_ref(),
+                    Some(&state),
+                    chrono::Utc::now(),
                 )?;
                 println!("{}", serde_json::to_string_pretty(&rep)?);
+            }
+            IntelCmd::Update { from, pinned_key, db, yara_out_dir, state } => {
+                let key_path = pinned_key
+                    .or_else(|| std::env::var_os("USN_INTEL_PINNED_KEY").map(PathBuf::from))
+                    .ok_or_else(|| anyhow::anyhow!("a pinned publisher key is required: --pinned-key <pub.json> or USN_INTEL_PINNED_KEY"))?;
+                let pinned = HybridVerifyKey::load_from_file(&key_path)?;
+                let (pack_path, downloaded) = fetch_pack(&from)?;
+                let mut database = UsnDatabase::open(&db)?;
+                let state = state.unwrap_or_else(|| pack_state_path(&db));
+                let result = apply_offline_update_pack_checked(
+                    &pack_path,
+                    &mut database,
+                    yara_out_dir.as_deref(),
+                    Some(&pinned),
+                    Some(&state),
+                    chrono::Utc::now(),
+                );
+                if downloaded {
+                    let _ = fs::remove_file(&pack_path);
+                }
+                println!("{}", serde_json::to_string_pretty(&result?)?);
             }
             IntelCmd::VerifyRule { path } => {
                 let src = fs::read_to_string(&path)?;
@@ -1771,6 +1829,37 @@ fn build_launch_options(
         alert_webhook: args.alert_webhook,
         home_override: None,
     }
+}
+
+fn pack_state_path(db: &std::path::Path) -> PathBuf {
+    let mut s = db.as_os_str().to_os_string();
+    s.push(".packstate.json");
+    PathBuf::from(s)
+}
+
+/// Get a pack from a local path or an HTTPS URL. Downloads use the system `curl` (shipped with
+/// Windows 10+, macOS and Linux) so usn carries no HTTP/TLS stack; the transport is untrusted
+/// anyway because the pack is verified against the pinned key before anything is applied.
+fn fetch_pack(from: &str) -> Result<(PathBuf, bool)> {
+    if !from.contains("://") {
+        return Ok((PathBuf::from(from), false));
+    }
+    if !from.starts_with("https://") {
+        anyhow::bail!("only https:// URLs are accepted for intel updates");
+    }
+    let tmp = std::env::temp_dir().join(format!("usn_intel_{}.usnpack", std::process::id()));
+    let status = std::process::Command::new("curl")
+        .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"])
+        .args(["--max-filesize", "67108864", "--max-time", "180", "-o"])
+        .arg(&tmp)
+        .arg(from)
+        .status()
+        .map_err(|e| anyhow::anyhow!("could not run curl ({e}); download the pack yourself and pass --from <file>"))?;
+    if !status.success() {
+        let _ = fs::remove_file(&tmp);
+        anyhow::bail!("download failed ({status}) from {from}");
+    }
+    Ok((tmp, true))
 }
 
 /// `usn check`: assess each file, print one JSON report, return the worst exit code.
