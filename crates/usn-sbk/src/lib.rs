@@ -24,6 +24,7 @@ use usn_db::UsnDatabase;
 use usn_intel::YaraEngine;
 use walkdir::WalkDir;
 
+pub mod agent_firewall;
 pub mod fixtures;
 
 /// Standard EICAR antivirus test string (constructed at runtime so host AV tools don't flag source code).
@@ -664,55 +665,9 @@ pub fn audit_running_processes() -> Vec<Detection> {
 }
 
 /// AI Agent & MCP Action Firewall: evaluates an agent's requested tool/shell/path action
-/// BEFORE execution to stop Agent Hijacking & secret exfiltration.
+/// BEFORE execution to stop Agent Hijacking & secret exfiltration. See [`agent_firewall`].
 pub fn evaluate_agent_action(tool_name: &str, command_or_path: &str) -> AgentActionVerdict {
-    let lower = command_or_path.to_lowercase();
-    let mut reasons = Vec::new();
-    let mut cloak_with_hwn_decoy = false;
-    let mut require_human_approval = false;
-
-    let secret_paths = [
-        "/.ssh/",
-        ".ssh/id_",
-        "/.aws/credentials",
-        ".env",
-        "keychain",
-        "cookies.sqlite",
-        "wallet.dat",
-        "/etc/shadow",
-    ];
-    if secret_paths.iter().any(|s| lower.contains(s)) {
-        reasons.push(format!(
-            "Tool `{tool_name}` attempted access to high-value secret path — cloak with HWN decoy or block"
-        ));
-        cloak_with_hwn_decoy = true;
-        require_human_approval = true;
-    }
-
-    let dangerous_cmds = [
-        "rm -rf /",
-        "| sh",
-        "| bash",
-        "/dev/tcp/",
-        "vssadmin delete",
-        "chmod 777",
-        "curl -x post",
-        "curl --data",
-        "nc -e",
-    ];
-    if dangerous_cmds.iter().any(|c| lower.contains(c)) {
-        reasons.push(format!(
-            "Tool `{tool_name}` requested high-risk shell/exfiltration command"
-        ));
-        require_human_approval = true;
-    }
-
-    AgentActionVerdict {
-        allowed: reasons.is_empty(),
-        require_human_approval,
-        cloak_with_hwn_decoy,
-        reasons,
-    }
+    agent_firewall::evaluate(tool_name, command_or_path)
 }
 
 /// Encrypted Quarantine Vault with 1-Click Rollback (`usn-crypto` powered).
