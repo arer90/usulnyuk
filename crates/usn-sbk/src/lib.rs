@@ -24,6 +24,8 @@ use usn_db::UsnDatabase;
 use usn_intel::YaraEngine;
 use walkdir::WalkDir;
 
+mod pickle;
+
 pub mod agent_firewall;
 pub mod download;
 pub mod fixtures;
@@ -236,10 +238,23 @@ impl SbkScanner {
             });
         }
 
-        // Stage 2: AI Model Backdoor Inspection (.pt, .pth, .pkl, .pickle, .bin)
-        if is_pickle_model_ext(path) {
+        // Stage 2: AI Model Backdoor Inspection. Model extensions, any ZIP, and any binary
+        // pickle whatever the file is called (a pickle renamed to `.safetensors` still loads).
+        if is_pickle_model_ext(path) || bytes.starts_with(b"PK\x03\x04") || pickle::looks_like_binary_pickle(bytes) {
             if let Some(det) = scan_pickle_model_bytes(path, bytes, &hash) {
                 out.push(det);
+            } else if claims_non_pickle_format(path)
+                && pickle::looks_like_binary_pickle(bytes)
+                && pickle::walk(bytes).complete
+            {
+                out.push(Detection {
+                    rule_id: "SBK-AI-MODEL-DISGUISED".into(),
+                    category: "ai-security:disguised-model".into(),
+                    level: ThreatLevel::High,
+                    target: path.display().to_string(),
+                    detail: "Python pickle saved under a non-pickle extension; loaders that trust the name may unpickle it".into(),
+                    blake3: Some(hash.clone()),
+                });
             }
         }
 
@@ -455,25 +470,74 @@ fn is_pickle_model_ext(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Extensions whose format is not pickle: a pickle found under one of them is disguised.
+fn claims_non_pickle_format(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|ext| matches!(ext.to_lowercase().as_str(), "safetensors" | "gguf" | "onnx" | "json" | "txt" | "csv" | "md"))
+        .unwrap_or(false)
+}
+
+/// Largest decompressed `*.pkl` ZIP entry that is inspected (torch keeps tensors in other entries).
+const MAX_ZIP_PICKLE: usize = 64 * 1024 * 1024;
+
 /// Static Python Pickle / PyTorch model RCE scanner.
-/// Catches dangerous deserialization gadgets (`os.system`, `posix.system`, `subprocess.Popen`, `builtins.eval/exec`)
-/// in BOTH raw Pickle files AND modern ZIP/DEFLATE-compressed PyTorch `.pt`/`.pth` archives
-/// BEFORE `torch.load()` or `pickle.load()` executes them!
+/// Walks the pickle opcodes and judges every import the stream would perform on load
+/// (`os.system`, `builtins.exec`, `pty.spawn`, dotted getattr chains, computed imports),
+/// in raw pickles, legacy multi-pickle `torch.save` files and ZIP-backed `.pt`/`.pth` archives,
+/// BEFORE `torch.load()` or `pickle.load()` executes them.
 pub fn scan_pickle_model_bytes(path: &Path, bytes: &[u8], hash: &str) -> Option<Detection> {
     // Modern PyTorch `.pt` archives are ZIP containers holding `archive/data.pkl` (stored or DEFLATE compressed).
     // Inspect ZIP entries first so provenance pinpoints the exact internal `*.pkl` entry.
     if bytes.starts_with(b"PK\x03\x04") {
-        for (entry_name, entry_bytes) in extract_zip_pkl_entries_safe(bytes, 4 * 1024 * 1024) {
-            if let Some(mut det) =
-                scan_raw_pickle_gadgets(path, &entry_bytes, hash, "SBK-AI-MODEL-RCE-ZIP")
-            {
+        for (entry_name, entry_bytes, truncated) in extract_zip_pkl_entries_safe(bytes, MAX_ZIP_PICKLE) {
+            if let Some(mut det) = inspect_pickle_stream(path, &entry_bytes, hash, "SBK-AI-MODEL-RCE-ZIP", true) {
                 det.detail = format!("[ZIP entry `{entry_name}`] {}", det.detail);
                 return Some(det);
+            }
+            if truncated {
+                return Some(Detection {
+                    rule_id: "SBK-AI-MODEL-UNINSPECTED".into(),
+                    category: "ai-security:malicious-model".into(),
+                    level: ThreatLevel::Medium,
+                    target: path.display().to_string(),
+                    detail: format!("[ZIP entry `{entry_name}`] pickle larger than {} MiB was not fully inspected; do not load it without review", MAX_ZIP_PICKLE >> 20),
+                    blake3: Some(hash.to_string()),
+                });
             }
         }
     }
 
-    scan_raw_pickle_gadgets(path, bytes, hash, "SBK-AI-MODEL-RCE")
+    inspect_pickle_stream(path, bytes, hash, "SBK-AI-MODEL-RCE", is_pickle_model_ext(path))
+}
+
+fn inspect_pickle_stream(path: &Path, bytes: &[u8], hash: &str, rule_id: &str, model_ext: bool) -> Option<Detection> {
+    let detection = |detail: String| Detection {
+        rule_id: rule_id.into(),
+        category: "ai-security:malicious-model".into(),
+        level: ThreatLevel::Critical,
+        target: path.display().to_string(),
+        detail: format!("{detail} — DO NOT load with torch.load(); convert clean models to .safetensors"),
+        blake3: Some(hash.to_string()),
+    };
+    let w = pickle::walk(bytes);
+    // Imports seen before a parse error still count: the unpickler runs them as it streams.
+    for (m, n) in &w.imports {
+        if let Some(why) = pickle::dangerous_import(m, n) {
+            return Some(detection(format!("Pickle imports `{m}.{n}`: {why}")));
+        }
+    }
+    if w.complete && w.dynamic_import {
+        return Some(detection("Pickle builds an import name at load time (STACK_GLOBAL on computed values)".into()));
+    }
+    if w.complete && w.extension_import {
+        return Some(detection("Pickle imports through the copyreg extension registry (EXT opcodes)".into()));
+    }
+    // Streams the walker cannot follow (e.g. joblib's inline array bytes): keep the byte-pattern check.
+    if !w.complete && model_ext {
+        return scan_raw_pickle_gadgets(path, bytes, hash, rule_id);
+    }
+    None
 }
 
 fn scan_raw_pickle_gadgets(
@@ -526,7 +590,7 @@ fn scan_raw_pickle_gadgets(
 }
 
 /// Zero-bloat, Zip-Bomb-safe extractor for `*.pkl` / `*.pickle` entries inside ZIP-backed PyTorch `.pt` files.
-fn extract_zip_pkl_entries_safe(zip: &[u8], max_decompressed: usize) -> Vec<(String, Vec<u8>)> {
+fn extract_zip_pkl_entries_safe(zip: &[u8], max_decompressed: usize) -> Vec<(String, Vec<u8>, bool)> {
     let mut results = Vec::new();
     let mut pos = 0usize;
     while pos + 30 <= zip.len() && &zip[pos..pos + 4] == b"PK\x03\x04" {
@@ -546,16 +610,16 @@ fn extract_zip_pkl_entries_safe(zip: &[u8], max_decompressed: usize) -> Vec<(Str
 
         if name.ends_with(".pkl") || name.ends_with(".pickle") || name.contains("data.pkl") {
             if method == 0 {
-                // Stored uncompressed
-                let capped = &comp_data[..comp_data.len().min(max_decompressed)];
-                results.push((name, capped.to_vec()));
+                // Stored uncompressed (already bounded by the file size cap)
+                results.push((name, comp_data.to_vec(), false));
             } else if method == 8 {
-                // DEFLATE compressed (with strict zip-bomb Read::take cap!)
-                let mut decoder = DeflateDecoder::new(comp_data).take(max_decompressed as u64);
+                // DEFLATE compressed (zip-bomb cap; one extra byte tells a truncated entry apart)
+                let mut decoder = DeflateDecoder::new(comp_data).take(max_decompressed as u64 + 1);
                 let mut out = Vec::new();
-                if decoder.read_to_end(&mut out).is_ok() {
-                    results.push((name, out));
-                }
+                let _ = decoder.read_to_end(&mut out);
+                let truncated = out.len() > max_decompressed;
+                out.truncate(max_decompressed);
+                results.push((name, out, truncated));
             }
         }
 
@@ -904,5 +968,158 @@ mod tests {
             let p = PathBuf::from(format!("fuzz_{i}.pt"));
             let _ = scan_pickle_model_bytes(&p, payload, "deadbeef");
         }
+    }
+
+    /// Protocol 0/1/2 import: `GLOBAL module\nname`, then a call.
+    fn pickle_p0(module: &str, name: &str) -> Vec<u8> {
+        format!("c{module}\n{name}\n(Vx\ntR.").into_bytes()
+    }
+
+    fn short_str(out: &mut Vec<u8>, s: &str) {
+        out.push(0x8c);
+        out.push(s.len() as u8);
+        out.extend_from_slice(s.as_bytes());
+        out.push(0x94); // MEMOIZE
+    }
+
+    /// Protocol 4 import: two memoized strings, then STACK_GLOBAL and a call.
+    fn pickle_p4(module: &str, name: &str) -> Vec<u8> {
+        let mut out = vec![0x80, 0x04, 0x95, 0, 0, 0, 0, 0, 0, 0, 0];
+        short_str(&mut out, module);
+        short_str(&mut out, name);
+        out.push(0x93); // STACK_GLOBAL
+        short_str(&mut out, "x");
+        out.extend_from_slice(b"\x85R.");
+        out
+    }
+
+    fn rce_detected(name: &str, bytes: &[u8]) -> bool {
+        SbkScanner::new()
+            .scan_bytes(Path::new(name), bytes)
+            .iter()
+            .any(|d| d.category == "ai-security:malicious-model")
+    }
+
+    #[test]
+    fn pickle_imports_that_run_code_are_detected_in_every_protocol() {
+        for (m, n) in [
+            ("builtins", "exec"),
+            ("__builtin__", "exec"),
+            ("builtins", "getattr"),
+            ("pty", "spawn"),
+            ("runpy", "_run_code"),
+            ("shutil", "rmtree"),
+            ("webbrowser", "open"),
+            ("subprocess", "getoutput"),
+            ("os", "system"),
+            ("importlib", "import_module"),
+        ] {
+            assert!(rce_detected("m.pkl", &pickle_p0(m, n)), "protocol 0 {m}.{n}");
+            assert!(rce_detected("m.pkl", &pickle_p4(m, n)), "protocol 4 {m}.{n}");
+        }
+    }
+
+    #[test]
+    fn pickle_module_reused_from_memo_is_resolved() {
+        // `os` is pushed once, then fetched back from the memo for the second import.
+        let mut p = vec![0x80, 0x04];
+        short_str(&mut p, "os"); // memo 0
+        short_str(&mut p, "getcwd"); // memo 1
+        p.push(0x93);
+        p.push(0x94); // memo 2
+        p.extend_from_slice(b")R0"); // call getcwd(), drop the result
+        p.extend_from_slice(b"h\x00"); // BINGET 0 -> "os"
+        short_str(&mut p, "system");
+        p.push(0x93);
+        short_str(&mut p, "id");
+        p.extend_from_slice(b"\x85R.");
+        assert!(rce_detected("m.pkl", &p));
+    }
+
+    #[test]
+    fn pickle_is_found_by_content_whatever_the_file_is_called() {
+        let p = pickle_p4("os", "system");
+        for name in ["weights.safetensors", "notes.txt", "no_extension", "data.json"] {
+            assert!(rce_detected(name, &p), "{name}");
+        }
+    }
+
+    #[test]
+    fn evasions_that_reach_code_through_benign_looking_shapes_are_detected() {
+        // Legacy torch.save: several pickles back to back; the payload is in the second.
+        let mut legacy = b"\x80\x02K\x05.".to_vec();
+        legacy.extend_from_slice(&pickle_p4("os", "system"));
+        assert!(rce_detected("old.pt", &legacy), "second pickle of a legacy file");
+        // Dotted names are resolved with getattr: benign module, dangerous target.
+        assert!(rce_detected("m.pkl", &pickle_p4("collections", "_sys.getrecursionlimit")));
+        assert!(rce_detected("m.pkl", &pickle_p4("torch", "serialization.os.system")));
+        // INST imports like GLOBAL.
+        assert!(rce_detected("m.pkl", b"(Vid\nios\nsystem\n."));
+        // The import runs before the parse error.
+        assert!(rce_detected("m.pkl", b"cos\nsystem\n(S'id'\ntR\xff\xff"));
+        // Module name pushed as a non-literal value: computed at load time.
+        let mut dynamic = vec![0x80, 0x04];
+        short_str(&mut dynamic, "os");
+        dynamic.extend_from_slice(b")\x93.");
+        assert!(rce_detected("m.pkl", &dynamic));
+        // Python 2 spellings.
+        assert!(rce_detected("m.pkl", &pickle_p0("commands", "getoutput")));
+        assert!(rce_detected("m.pkl", &pickle_p0("__builtin__", "apply")));
+    }
+
+    #[test]
+    fn benign_pickle_under_a_non_pickle_extension_is_reported_as_disguised() {
+        let mut p = vec![0x80, 0x04];
+        short_str(&mut p, "collections");
+        short_str(&mut p, "OrderedDict");
+        p.extend_from_slice(b"\x93)R.");
+        let dets = SbkScanner::new().scan_bytes(Path::new("weights.safetensors"), &p);
+        assert!(dets.iter().any(|d| d.rule_id == "SBK-AI-MODEL-DISGUISED" && d.level == ThreatLevel::High));
+        // Extensionless files (Hugging Face blobs) and real pickles are not "disguised".
+        assert!(SbkScanner::new().scan_bytes(Path::new("blob"), &p).is_empty());
+        assert!(SbkScanner::new().scan_bytes(Path::new("model.pkl"), &p).is_empty());
+        // A real safetensors header can start with 80 02..05; it is not a pickle.
+        let mut st = 0x280u64.to_le_bytes().to_vec();
+        st.extend_from_slice(b"{\"__metadata__\":{\"format\":\"pt\"}}");
+        assert!(SbkScanner::new().scan_bytes(Path::new("model.safetensors"), &st).is_empty());
+    }
+
+    #[test]
+    fn random_pickle_bodies_never_panic() {
+        let scanner = SbkScanner::new();
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..3000 {
+            let mut buf = vec![0x80, 0x04];
+            let len = (seed >> 58) as usize + 1;
+            for _ in 0..len {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                buf.push((seed >> 56) as u8);
+            }
+            let _ = scan_pickle_model_bytes(Path::new("f.pkl"), &buf, "x");
+            let _ = scanner.scan_bytes(Path::new("f"), &buf);
+        }
+    }
+
+    #[test]
+    fn ordinary_model_pickles_are_not_flagged() {
+        // What torch.save / numpy / sklearn-style checkpoints import.
+        let mut p = vec![0x80, 0x04];
+        for (m, n) in [
+            ("collections", "OrderedDict"),
+            ("torch._utils", "_rebuild_tensor_v2"),
+            ("numpy._core.multiarray", "_reconstruct"),
+            ("sklearn.ensemble._forest", "RandomForestRegressor"),
+            ("builtins", "slice"),
+        ] {
+            short_str(&mut p, m);
+            short_str(&mut p, n);
+            p.push(0x93);
+            p.push(b'0'); // POP
+        }
+        p.push(b'.');
+        assert!(!rce_detected("model.pt", &p));
+        assert!(!rce_detected("model.pkl", &p));
+        // Arbitrary binaries that only happen to use a model extension.
+        assert!(!rce_detected("blob.bin", b"\x7fELF\x02\x01\x01 not a pickle at all"));
     }
 }
