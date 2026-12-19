@@ -8,6 +8,16 @@ license.workspace = true
 name = "usn"
 path = "src/main.rs"
 
+[features]
+# Default build has every command. The Claude plugin, Gemini extension and
+# MCP configs need `mcp`. For a smaller build without MCP and the web UI:
+#   cargo build --release --bin usn --no-default-features
+#   cargo build --release --bin usn --no-default-features --features mcp
+default = ["full"]
+mcp = ["dep:usn-mcp"]
+dashboard = ["mcp", "dep:usn-dashboard"]
+full = ["mcp", "dashboard"]
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
@@ -30,5 +40,5 @@ usn-backup.workspace = true
 usn-sbk.workspace = true
 usn-hwn.workspace = true
 usn-guard.workspace = true
-usn-mcp.workspace = true
-usn-dashboard.workspace = true
+usn-mcp = { workspace = true, optional = true }
+usn-dashboard = { workspace = true, optional = true }

@@ -172,8 +172,12 @@ Ready-made files live in `integrations/claude/plugin/hooks/`, `integrations/code
 ## Build from Source
 
 ```bash
-cargo build --release --bin usn
+cargo build --release --bin usn                                    # every command (same as release binaries)
+cargo build --release --bin usn --no-default-features              # scanner, deception, guard, hooks only
+cargo build --release --bin usn --no-default-features --features mcp  # + `usn mcp`, `usn setup-ai`
 cargo test --workspace
 ```
+
+The Claude plugin, Gemini extension and MCP configs need `mcp`. In a smaller build, a command whose feature was left out exits with a message naming the feature to add.
 
 See [SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md), and [TRADEMARK.md](TRADEMARK.md).

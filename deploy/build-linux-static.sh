@@ -20,7 +20,7 @@ if command -v docker >/dev/null 2>&1; then
 else
   rustup target add "${TARGET}"
   RUSTFLAGS="-C target-feature=+crt-static" \
-    cargo build --manifest-path "${ROOT_DIR}/Cargo.toml" --release --target "${TARGET}" --bin usn
+    cargo build --manifest-path "${ROOT_DIR}/Cargo.toml" --release --target "${TARGET}" --bin usn --features full
   cp "${ROOT_DIR}/target/${TARGET}/release/usn" "${DIST_DIR}/usn"
 fi
 

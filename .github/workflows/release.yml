@@ -39,9 +39,9 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.musl }}" = "true" ]; then
-            RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target ${{ matrix.target }} --bin usn
+            RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target ${{ matrix.target }} --bin usn --features full
           else
-            cargo build --release --target ${{ matrix.target }} --bin usn
+            cargo build --release --target ${{ matrix.target }} --bin usn --features full
           fi
           mkdir -p dist
           SRC="target/${{ matrix.target }}/release/usn"
