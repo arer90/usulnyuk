@@ -1,8 +1,8 @@
 //! Usulnyuk (`usn`) — Single Ultra-Light Multidisciplinary Security Binary
 //!
 //! Engines:
-//! - `usn sbk` (Saebyeok · 새벽): Antivirus, AI Model/Agent Guard, Anti-Hacking, Recovery
-//! - `usn hwn` (Hwanghon · 황혼): Detection, Millisecond Freeze, Canary/Honey-Token, Original Masking
+//! - `usn sbk` (Saebyeok · 새벽): Antivirus, AI Model/Agent Firewall, Recovery (blocks and restores)
+//! - `usn hwn` (Hwanghon · 황혼): Burst Detection, On-demand Freeze, Canary/Honey-Token, Original Masking, Red-Team
 //! - `usn crypto`: Light (ASCON/XChaCha20) -> Standard (AES-256-GCM) -> Post-Quantum (ML-KEM/ML-DSA/SLH-DSA)
 //! - `usn storage`: SMART/NVMe Bad-Sector Diagnostics + Reed-Solomon Self-Healing
 //! - `usn vuln`: Offline CVE & Server/AI Exposure Auditor

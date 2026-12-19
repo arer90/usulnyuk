@@ -14,7 +14,8 @@ Usulnyuk is a lightweight, server-first multidisciplinary security engine writte
    - Use `--privacy strict` or `--privacy pseudonymous` when connecting external/cloud LLMs so local usernames, IPs, emails, PEM keys, and API tokens are automatically scrubbed.
 
 3. **Kernel & Platform Boundaries**:
-   - Pre-execution blocking (`FAN_OPEN_EXEC_PERM` / `FAN_DENY`) and exact-PID freezing require Linux 5.x+ with `CAP_SYS_ADMIN`. Unprivileged containers and non-Linux hosts run in user-space event-driven guard mode (`kqueue` / `inotify` / `ReadDirectoryChangesW`).
+   - `usn guard` runs in user-space event-driven mode on every platform (`kqueue` / `inotify` / `ReadDirectoryChangesW`). File events do not identify the writing process, so it detects and logs ransomware-like bursts but does not freeze the writer.
+   - A Linux `fanotify` module for pre-execution blocking (`FAN_OPEN_EXEC_PERM` / `FAN_DENY`) and exact-PID freezing exists in `usn-guard` (needs Linux 5.x+ and `CAP_SYS_ADMIN`), but it is not yet wired into `usn guard`.
    - User-space memory protection (`mlock`, `mprotect` guard pages, `RLIMIT_CORE=0`, `PR_SET_DUMPABLE=0`) protects Usulnyuk's own secrets; it does not replace OS kernel hardening, Secure Boot, or hardware TPM/HSM.
 
 4. **Safe Red-Team Emulation (`usn hwn redteam`)**:
