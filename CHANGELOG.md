@@ -7,18 +7,25 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
 ### Security
 - Model files over 16 MiB (model extension, ZIP or pickle header) are no longer skipped: they get
   a streamed BLAKE3 hash check and the pickle check, which reads only the pickle (ZIP central
   directory, ZIP64 included) under one 64 MiB budget per file. A 300 MB `.pt` with a malicious
   `data.pkl` is detected at 14 MB peak memory. Other large files are not read; text patterns and
   YARA skip all large files, and `ScanReport.content_skipped` counts them.
+  ([#17](https://github.com/arer90/usulnyuk/pull/17))
 - Small ZIP64 models whose local headers carry no sizes are now inspected.
+  ([#17](https://github.com/arer90/usulnyuk/pull/17))
 - A loopback dashboard without a token refuses requests whose `Host` or `Origin` is another
   site (DNS rebinding, cross-site requests).
+  ([#17](https://github.com/arer90/usulnyuk/pull/17))
 - The intel publisher key is built into `usn`; `intel update` no longer needs a key downloaded
   from the repository's `main` branch.
+  ([#17](https://github.com/arer90/usulnyuk/pull/17))
 - CI and release workflows pin every GitHub Action to a commit SHA; Dependabot proposes updates.
+  ([#17](https://github.com/arer90/usulnyuk/pull/17))
 - Agent firewall v3 closes bypasses that hid the program or target in a variable or alias
   (`R=rm; $R -rf ~`), downloaded a file and then ran it (`curl -o f … && bash f`), or used
   interpreter APIs (`shutil.rmtree`, `subprocess.run([...])`, `fs.rmSync`, `exec(urlopen(…))`).
@@ -86,7 +93,8 @@ No release notes were written for this version; see the
 
 First public release.
 
-[Unreleased]: https://github.com/arer90/usulnyuk/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/arer90/usulnyuk/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/arer90/usulnyuk/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/arer90/usulnyuk/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/arer90/usulnyuk/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/arer90/usulnyuk/releases/tag/v0.1.0
