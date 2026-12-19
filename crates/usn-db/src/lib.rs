@@ -8,7 +8,7 @@
 //! 5. **Post-Quantum Signed Offline Bundles (`.usndb`)** — `Ed25519 + ML-DSA-65` verified air-gap updates
 
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -152,6 +152,11 @@ impl UsnDatabase {
                 size INTEGER NOT NULL,
                 blake3 TEXT NOT NULL,
                 clean INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS scan_cache_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS incidents (
@@ -313,6 +318,31 @@ impl UsnDatabase {
             params![path, mtime_secs, size, blake3, if clean { 1 } else { 0 }],
         )?;
         Ok(())
+    }
+
+    /// A "clean" cache entry is only valid for the rules and threat hashes it was scanned with.
+    /// Call before a cached scan with the scanner's rule fingerprint: when it or the threat-hash
+    /// table changed since the cache was filled, the cache is emptied. Returns true if it was.
+    pub fn sync_scan_cache_ruleset(&self, rules_fingerprint: &str) -> Result<bool, DbError> {
+        let (count, max_rowid): (i64, i64) = self.conn.query_row(
+            "SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM malware_hashes",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let current = format!("{rules_fingerprint}:{count}:{max_rowid}");
+        let stored: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM scan_cache_meta WHERE key = 'ruleset'", [], |r| r.get(0))
+            .optional()?;
+        if stored.as_deref() == Some(current.as_str()) {
+            return Ok(false);
+        }
+        self.conn.execute("DELETE FROM scan_cache", [])?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO scan_cache_meta (key, value) VALUES ('ruleset', ?1)",
+            params![current],
+        )?;
+        Ok(true)
     }
 
     /// Returns true if `(path, mtime_secs, size)` is cached as clean (skip full rescan!).
