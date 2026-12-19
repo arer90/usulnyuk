@@ -113,16 +113,13 @@ usn sbk rollback --vault ~/.usulnyuk/quarantine --id <quarantine-id>
    ```
 2. **Official Threat-Intel Updates** (daily, signed, local-only):
    ```bash
-   # One-time: get the publisher key and check its fingerprint
-   curl -fsSL --create-dirs -o ~/.usulnyuk/intel.pub.json https://raw.githubusercontent.com/arer90/usulnyuk/main/keys/intel.pub.json
-   sha256sum ~/.usulnyuk/intel.pub.json
-   # d3fe92c451f8639382b031cb48ece26813f9cfa99b9a08c8b61c8d718b10a516
-
    # Fetch and apply the latest pack (run daily, e.g. from cron or Task Scheduler)
-   usn intel update --pinned-key ~/.usulnyuk/intel.pub.json \
-     --db ~/.usulnyuk/usulnyuk.db --yara-out-dir ~/.usulnyuk/rules
+   usn intel update --db ~/.usulnyuk/usulnyuk.db --yara-out-dir ~/.usulnyuk/rules
    ```
-   On Windows PowerShell, `Get-FileHash $env:USERPROFILE\.usulnyuk\intel.pub.json` shows the same fingerprint.
+   The publisher key is built into `usn` (from v0.3.0), so it arrives through the attested release
+   binary instead of a separate download. For reference, [`keys/intel.pub.json`](keys/intel.pub.json)
+   has SHA-256 `d3fe92c451f8639382b031cb48ece26813f9cfa99b9a08c8b61c8d718b10a516`. `--pinned-key`
+   (or `USN_INTEL_PINNED_KEY`) is for your own feed.
    - **Source**: the `intel-latest` prerelease of this repository, rebuilt every day at 02:00 UTC.
    - **Contents**: malware hashes, CVE metadata and validated YARA rules. Never malware samples or exploit code.
    - **Checked on your machine before anything is applied**: the hybrid Ed25519 + ML-DSA-65 signature against the pinned key, the 14-day expiry, and that the pack is newer than the last one applied (kept in `<db>.packstate.json`). A replayed, downgraded, stale or re-signed pack is refused, so the download channel needs no trust.
