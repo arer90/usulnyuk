@@ -9,11 +9,11 @@ name = "usn"
 path = "src/main.rs"
 
 [features]
-# Default build: scanner, deception, guard, hooks. Add what you need:
-#   cargo build --release --bin usn --features mcp        # `usn mcp`, `usn setup-ai`
-#   cargo build --release --bin usn --features dashboard  # web UI (includes mcp)
-#   cargo build --release --bin usn --features full       # everything
-default = []
+# Default build has every command. The Claude plugin, Gemini extension and
+# MCP configs need `mcp`. For a smaller build without MCP and the web UI:
+#   cargo build --release --bin usn --no-default-features
+#   cargo build --release --bin usn --no-default-features --features mcp
+default = ["full"]
 mcp = ["dep:usn-mcp"]
 dashboard = ["mcp", "dep:usn-dashboard"]
 full = ["mcp", "dashboard"]

@@ -27,11 +27,11 @@ jobs:
       - name: Strict Clippy (-D warnings)
         run: |
           cargo clippy --workspace --all-targets -- -D warnings
-          cargo clippy --workspace --all-targets --features usn-cli/full -- -D warnings
+          cargo clippy -p usn-cli --all-targets --no-default-features -- -D warnings
       - name: Full Workspace, Red-Team & Parser Fuzz Tests
         run: |
           cargo test --workspace
-          cargo test -p usn-cli --features full
+          cargo test -p usn-cli --no-default-features
       - name: Release Build & Purple-Team Drill (12/12 MITRE + OWASP AI)
         shell: bash
         run: |
