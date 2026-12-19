@@ -415,12 +415,10 @@ impl SbkScanner {
 
         // Parallel scan produces (path, mtime, size, Option<blake3>, Vec<Detection>)
         let scan_one = |(f, mtime, size): &(PathBuf, i64, i64)| {
-            let mut dets = self.scan_file(f);
-            let file_hash = if *size <= 16 * 1024 * 1024 {
-                fs::read(f).ok().map(|b| blake3_hex(&b))
-            } else {
-                None
-            };
+            // Read each file once: the same bytes feed the scan and the cache hash.
+            let bytes = if *size <= 16 * 1024 * 1024 { fs::read(f).ok() } else { None };
+            let mut dets = bytes.as_deref().map(|b| self.scan_bytes(f, b)).unwrap_or_default();
+            let file_hash = bytes.as_deref().map(blake3_hex);
             // Ensure existing detections have hash attached
             if let Some(ref h) = file_hash {
                 for d in &mut dets {
@@ -662,7 +660,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || needle.len() > haystack.len() {
         return None;
     }
-    haystack.windows(needle.len()).position(|w| w == needle)
+    memchr::memmem::find(haystack, needle)
 }
 
 /// Anti-Hacking Behavioral Invariant Auditor: detects AI-polymorphic attacks via OS process lineage
@@ -857,6 +855,15 @@ impl QuarantineVault {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn byte_search_handles_edges() {
+        assert_eq!(find_subslice(b"abc", b""), None);
+        assert_eq!(find_subslice(b"ab", b"abc"), None);
+        assert_eq!(find_subslice(b"xxabc", b"abc"), Some(2));
+        assert_eq!(find_subslice(b"abcab", b"ab"), Some(0));
+        assert_eq!(find_subslice(b"", b"a"), None);
+    }
     use super::*;
 
     #[test]

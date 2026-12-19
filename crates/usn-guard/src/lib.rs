@@ -34,7 +34,8 @@ pub mod webhook;
 pub enum GuardMode {
     /// Detect and log incidents without freezing processes.
     Monitor,
-    /// Immediately SIGSTOP-freeze confirmed attackers (default recommended).
+    /// SIGSTOP-freeze attackers where the writer's PID is known (Linux fanotify);
+    /// with plain file events the burst is detected and logged but nothing is frozen.
     Freeze,
     /// Full containment + automatic quarantine of detected malicious files.
     Enforce,
@@ -277,6 +278,15 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
     })
 }
 
+/// Read at most `cap` bytes of `path`; the flag says whether the file was longer.
+fn read_capped(path: &Path, cap: usize) -> Option<(Vec<u8>, bool)> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    fs::File::open(path).ok()?.take(cap as u64 + 1).read_to_end(&mut buf).ok()?;
+    let truncated = buf.len() > cap;
+    Some((buf, truncated))
+}
+
 fn handle_fs_event(
     cfg: &GuardConfig,
     db: Option<&UsnDatabase>,
@@ -329,40 +339,45 @@ fn handle_fs_event(
         return;
     }
 
+    // Read the file once, at most SCAN_CAP + 1 bytes, and share the buffer between engines.
+    // A larger file (a multi-GB checkpoint, say) is never loaded whole.
+    const SCAN_CAP: usize = 16 * 1024 * 1024;
+    let Some((bytes, truncated)) = read_capped(path, SCAN_CAP) else {
+        return;
+    };
+
     // Real-time HWN entropy & burst check (with Zero-Interference ML/Game exemption)
-    if let Ok(bytes) = fs::read(path) {
-        if bytes.len() <= 2 * 1024 * 1024 {
-            let dec = ransom_detector.observe_write(0, path, &bytes);
-            if dec.should_freeze {
-                record_incident(
-                    &cfg.incident_log,
-                    db,
-                    cfg.alert_webhook.as_ref(),
-                    incidents,
-                    GuardIncident {
-                        timestamp: Utc::now(),
-                        engine: "HWN".into(),
-                        severity: "CRITICAL".into(),
-                        code: "HWN_RANSOMWARE_BURST".into(),
-                        target: path.display().to_string(),
-                        detail: format!(
-                            "{} (entropy={:.2}, mode={:?})",
-                            dec.reason,
-                            shannon_entropy(&bytes),
-                            cfg.mode
-                        ),
-                    },
-                );
-            }
+    if !truncated && bytes.len() <= 2 * 1024 * 1024 {
+        let dec = ransom_detector.observe_write(0, path, &bytes);
+        if dec.should_freeze {
+            record_incident(
+                &cfg.incident_log,
+                db,
+                cfg.alert_webhook.as_ref(),
+                incidents,
+                GuardIncident {
+                    timestamp: Utc::now(),
+                    engine: "HWN".into(),
+                    severity: "CRITICAL".into(),
+                    code: "HWN_RANSOMWARE_BURST".into(),
+                    target: path.display().to_string(),
+                    // File events do not say which process wrote the file, so nothing can be
+                    // frozen here; only the Linux fanotify path knows the writer's PID.
+                    detail: format!(
+                        "{} (entropy={:.2}, mode={:?}; not frozen: file events do not identify the writing process)",
+                        dec.reason,
+                        shannon_entropy(&bytes),
+                        cfg.mode
+                    ),
+                },
+            );
         }
     }
 
     // Real-time SBK on-write scan (AV hashes + webshell + malicious Pickle AI models)
     // plus download / first-run checks (disguised executables, risky delivery types).
-    let mut dets = scanner.scan_file(path);
-    if let Ok(a) = usn_sbk::download::assess_file(path, 16 * 1024 * 1024) {
-        dets.extend(a.detections);
-    }
+    let mut dets = if truncated { Vec::new() } else { scanner.scan_bytes(path, &bytes) };
+    dets.extend(usn_sbk::download::assess_bytes(path, &bytes[..bytes.len().min(SCAN_CAP)], usn_sbk::download::read_origin(path)).detections);
     let must_isolate = dets.iter().any(|d| matches!(d.level, usn_sbk::ThreatLevel::Critical | usn_sbk::ThreatLevel::High));
     if must_isolate && cfg.mode == GuardMode::Enforce {
         let vault_dir = cfg.quarantine_dir.clone().unwrap_or_else(|| cfg.watch_dir.join(".usn_quarantine"));
@@ -570,6 +585,39 @@ mod tests {
         handle_fs_event(&cfg, None, &traps, &normal, &scanner, &mut rd, &mut incidents);
         assert!(normal.exists());
         assert_eq!(incidents.len(), before);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ransomware_burst_without_writer_pid_says_it_was_not_frozen() {
+        let base = std::env::temp_dir().join(format!("usn_guard_burst_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let cfg = GuardConfig {
+            watch_dir: base.clone(),
+            mode: GuardMode::Freeze,
+            deploy_hwn_traps: false,
+            self_anchor_dir: None,
+            self_target_file: None,
+            incident_log: None,
+            db_path: None,
+            alert_webhook: None,
+            deny_debugger_attach: false,
+            quarantine_dir: None,
+            duration: None,
+        };
+        let scanner = SbkScanner::new();
+        let mut rd = RansomwareDetector::new(Duration::from_secs(2), 4, 7.35);
+        let mut incidents = Vec::new();
+        let traps = HashSet::new();
+        let high_ent: Vec<u8> = (0..65536).map(|i| ((i * 197 + 17) % 256) as u8).collect();
+        for i in 0..4 {
+            let f = base.join(format!("doc{i}.locked"));
+            fs::write(&f, &high_ent).unwrap();
+            handle_fs_event(&cfg, None, &traps, &f, &scanner, &mut rd, &mut incidents);
+        }
+        let burst = incidents.iter().find(|i| i.code == "HWN_RANSOMWARE_BURST").expect("burst detected");
+        assert!(burst.detail.contains("not frozen"), "{}", burst.detail);
         let _ = fs::remove_dir_all(&base);
     }
 }

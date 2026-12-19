@@ -241,7 +241,7 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() || needle.len() > haystack.len() {
         return false;
     }
-    haystack.windows(needle.len()).any(|w| w == needle)
+    memchr::memmem::find(haystack, needle).is_some()
 }
 
 // ============================================================================
@@ -806,6 +806,15 @@ rule ELF_UPX_Packed_Suspicious
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn byte_search_handles_edges() {
+        assert!(!contains_bytes(b"abc", b""));
+        assert!(!contains_bytes(b"ab", b"abc"));
+        assert!(contains_bytes(b"xxabc", b"abc"));
+        assert!(contains_bytes(b"abcab", b"ab"));
+        assert!(!contains_bytes(b"", b"a"));
+    }
     use super::*;
 
     #[test]

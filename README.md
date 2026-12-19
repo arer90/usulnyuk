@@ -19,7 +19,7 @@ Licensed under **Apache-2.0** — free for personal and commercial use.
    - Live process behavioral audit (`memfd:`/`(deleted)` fileless exec, server→shell RCE) and AI Agent/MCP firewall.
 3. **HWN · Hwanghon (`usn hwn`) — Deception, Ransomware Freeze & Built-in Red-Team**:
    - Host-unique CSPRNG randomized stealth canaries & watermarked honey-tokens.
-   - Zero-day ransomware Shannon-entropy + write-burst `SIGSTOP` freezer (validates real `.safetensors`/`.gguf` headers to block extension spoofing without disrupting AI training).
+   - Zero-day ransomware Shannon-entropy + write-burst detector (validates real `.safetensors`/`.gguf` headers to block extension spoofing without disrupting AI training). `usn guard` detects and logs bursts; freezing the writer (`SIGSTOP`) needs its PID, which plain file events do not give, so it is not yet done in `usn guard`. `usn hwn freeze <pid>` freezes a process on demand.
    - Cloaked Original Value Masking Vault + kernel-verified `SO_PEERCRED`/`LOCAL_PEERPID` secret broker.
    - Built-in safe sandboxed 12-scenario MITRE ATT&CK + OWASP Agentic AI Red-Team drill (`usn hwn redteam run`).
 4. **Adaptive Crypto, Bad-Sector Self-Healing & WORM Backup (`usn crypto`, `usn storage`, `usn backup`)**:
