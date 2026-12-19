@@ -1,20 +1,12 @@
 ---
 name: hwn-redteam
-description: Use when running Usulnyuk's HWN (Hwanghon / 황혼) isolated 12-scenario MITRE ATT&CK, OWASP Agentic AI, and resilience red-team benchmark to evaluate defensive coverage and analyze security posture.
+description: Use when the user wants to run Usulnyuk's HWN red-team drill, which runs only locally.
 ---
 
-# HWN (Hwanghon / 황혼) — 12-Scenario Red-Team Drill
+# HWN — Red-Team Drill (local only)
 
-**HWN (Hwanghon)** also operates as an automated defensive red-team verifier, continuously exercising Usulnyuk against realistic malware, ransomware, and agentic AI attack patterns inside an isolated sandbox.
+The drill runs only on the user's machine. Give the local command `usn hwn redteam run --category all --json` and help interpret the scorecard it prints.
 
-## Workflow
+## Data rule
 
-1. **Execute the Isolated Drill (`usn_hwn_redteam_run`)**
-   - Call `usn_hwn_redteam_run` with the requested `category`:
-     - `all` — full 12-scenario suite
-     - `mitre` — MITRE ATT&CK malware, persistence, and ransomware scenarios
-     - `owasp-ai` — OWASP Agentic AI prompt-injection, tool-abuse, and exfiltration scenarios
-     - `resilience` — self-defense, tamper recovery, and deception resilience scenarios
-2. **Report the Defensive Scorecard**
-   - Summarize total passed versus failed checks cleanly in a compact Markdown table.
-   - Highlight which SBK (Saebyeok) or HWN (Hwanghon) control stopped each simulated attack and note any recommended hardening steps for the user's environment.
+The connected server is a public demo. It runs the real engine only on built-in samples and does not accept user data. Never send the user's commands, logs, rules, file contents, secrets or personal data to any tool. For real checks, point the user to the local `usn` binary, which keeps everything on their machine (`usn_local_setup` returns the commands).

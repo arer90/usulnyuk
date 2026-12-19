@@ -10,6 +10,7 @@
 //! - `usn mcp`: Built-in Rust MCP Server for Hermes Agent & AI Clients
 //! - `usn bench`: End-to-End Multidisciplinary Security & Performance Proof Suite
 
+mod hook;
 use anyhow::Result;
 use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -287,6 +288,11 @@ enum Commands {
         #[command(subcommand)]
         cmd: AlertCmd,
     },
+    /// Pre-execution hooks that enforce the SBK agent firewall inside AI coding agents
+    Hook {
+        #[command(subcommand)]
+        cmd: HookCmd,
+    },
     /// Built-in Rust MCP Server for Hermes Agent & AI Orchestration
     Mcp {
         #[command(subcommand)]
@@ -366,6 +372,13 @@ enum SbkCmd {
         #[arg(long)]
         action: String,
     },
+}
+
+#[derive(Subcommand)]
+enum HookCmd {
+    /// Claude Code `PreToolUse` hook: reads the event on stdin, asks for approval on flagged calls
+    /// (set USN_HOOK_MODE=deny to block instead). Prints nothing for allowed calls.
+    ClaudePreToolUse,
 }
 
 #[derive(Subcommand)]
@@ -961,26 +974,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&alerts)?);
             }
             HwnCmd::CloakDemo => {
-                let mut vault = CloakedVault::new(
-                    [0x33u8; 32],
-                    CryptoTier::LightAscon,
-                    vec!["trusted-app-service".into()],
-                );
-                vault.store_cloaked(
-                    "PRODUCTION_API_KEY",
-                    "sk-live-REAL-9918273645-DO-NOT-LEAK",
-                    "sk-live-USN-HWN-DECOY-0000-WATERMARKED",
-                )?;
-                let trusted = vault.read_for_caller("PRODUCTION_API_KEY", "trusted-app-service")?;
-                let intruder =
-                    vault.read_for_caller("PRODUCTION_API_KEY", "rogue-ai-agent-pid777")?;
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "trusted_caller_view": trusted,
-                        "untrusted_or_hijacked_ai_view": intruder
-                    }))?
-                );
+                println!("{}", serde_json::to_string_pretty(&usn_hwn::cloak_demo()?)?);
             }
             HwnCmd::Freeze { pid } => {
                 freeze_process(pid)?;
@@ -1572,6 +1566,17 @@ fn main() -> Result<()> {
             PrivacyCmd::Scrub { mode, text } => {
                 let scrubber = PrivacyScrubber::new(mode.into());
                 println!("{}", scrubber.scrub_str(&text));
+            }
+        },
+        Commands::Hook { cmd } => match cmd {
+            HookCmd::ClaudePreToolUse => {
+                use std::io::Read;
+                let mut buf = String::new();
+                std::io::stdin().take(1024 * 1024).read_to_string(&mut buf)?;
+                let deny = std::env::var("USN_HOOK_MODE").is_ok_and(|v| v == "deny");
+                if let Some(out) = hook::claude_pre_tool_use(&buf, deny) {
+                    println!("{out}");
+                }
             }
         },
         Commands::Mcp { cmd } => match cmd {

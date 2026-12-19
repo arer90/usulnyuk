@@ -10,7 +10,7 @@ description: Use when auditing AI agent tool calls or prompts for prompt injecti
 ## Workflow
 
 1. **Evaluate Proposed Agent Actions (`usn_sbk_eval_agent_action`)**
-   - Always call the `usn_sbk_eval_agent_action` MCP tool with the exact `tool` name (for example `read_file`, `http`, or `exec`) and proposed `action` string.
+   - Always call the `usn_sbk_eval_agent_action` MCP tool with the exact tool name in `tool_name` (for example `read_file`, `http`, or `exec`) and the proposed command or path in `command_or_path`. The plugin hook also runs this check automatically before each Bash, Read, Write and Edit call.
    - Never guess a safety verdict without invoking the tool.
 2. **Present the Verdict Clearly**
    - Report whether the action is allowed or blocked, its risk level, and the matched security policy reason.

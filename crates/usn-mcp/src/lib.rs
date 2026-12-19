@@ -184,6 +184,32 @@ fn list_tools(scope: McpScope) -> Vec<Value> {
             }
         }),
         json!({
+            "name": "usn_intel_verify_yara",
+            "description": "Deterministically validate a YARA rule: syntax, over-broad short literals, and hits on a benign corpus.",
+            "annotations": tool_annotations("Deterministic YARA Validator", true, false, true),
+            "inputSchema": {
+                "type": "object",
+                "properties": { "rule": { "type": "string", "description": "YARA rule source" } },
+                "required": ["rule"]
+            }
+        }),
+        json!({
+            "name": "usn_privacy_scrub",
+            "description": "Scrub usernames, IP addresses, emails, PEM keys and API tokens from text, locally (StrictAnonymous).",
+            "annotations": tool_annotations("Strict PII & Secret Scrubber", true, false, true),
+            "inputSchema": {
+                "type": "object",
+                "properties": { "text": { "type": "string", "description": "Text or log snippet to anonymize" } },
+                "required": ["text"]
+            }
+        }),
+        json!({
+            "name": "usn_hwn_cloak_demo",
+            "description": "Demonstrate HWN cloaked original-value masking with built-in sample values (trusted caller vs hijacked agent).",
+            "annotations": tool_annotations("HWN Original Value Masking Demo", true, false, true),
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
             "name": "usn_vuln_audit",
             "description": "Run offline CVE & server/AI exposure audit on a project directory.",
             "annotations": tool_annotations("Offline CVE & Exposure Audit", true, false, true),
@@ -375,6 +401,16 @@ fn dispatch_tool_call(
             serde_json::to_value(evaluate_agent_action(tool, cmd))
                 .map_err(|e| (-32603, e.to_string()))?
         }
+        "usn_intel_verify_yara" => {
+            let rule = req_str(&args, "rule")?;
+            serde_json::to_value(usn_intel::validate_ai_proposed_yara(rule)).map_err(|e| (-32603, e.to_string()))?
+        }
+        "usn_privacy_scrub" => {
+            let text = req_str(&args, "text")?;
+            let strict = PrivacyScrubber::new(PrivacyMode::StrictAnonymous);
+            json!({ "mode": "strict-anonymous", "scrubbed": strict.scrub_str(text) })
+        }
+        "usn_hwn_cloak_demo" => usn_hwn::cloak_demo().map_err(|e| (-32603, e.to_string()))?,
         "usn_vuln_audit" => {
             let p = req_str(&args, "path")?;
             let check_ports = args.get("check_ports").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -815,7 +851,7 @@ mod tests {
         )
         .unwrap();
         let tools = resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 18);
+        assert_eq!(tools.len(), 21);
         for t in tools {
             let ann = t.get("annotations").expect("annotations required for official MCP directories");
             assert!(ann["title"].as_str().is_some_and(|s| !s.is_empty()));

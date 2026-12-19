@@ -367,6 +367,24 @@ pub struct CloakAccessResult {
 
 /// Cloaked Vault that conceals real original values from untrusted processes or hijacked AI agents,
 /// serving plausible watermarked decoy values instead while firing an instant intrusion alert.
+/// Fixed, self-contained demonstration of cloaked original-value masking: a trusted
+/// caller sees the real value, an untrusted or hijacked caller gets a watermarked decoy.
+/// Uses only built-in sample values; touches no user data.
+pub fn cloak_demo() -> Result<serde_json::Value, HwnError> {
+    let mut vault = CloakedVault::new([0x33u8; 32], CryptoTier::LightAscon, vec!["trusted-app-service".into()]);
+    vault.store_cloaked(
+        "PRODUCTION_API_KEY",
+        "sk-live-REAL-9918273645-DO-NOT-LEAK",
+        "sk-live-USN-HWN-DECOY-0000-WATERMARKED",
+    )?;
+    let trusted = vault.read_for_caller("PRODUCTION_API_KEY", "trusted-app-service")?;
+    let intruder = vault.read_for_caller("PRODUCTION_API_KEY", "rogue-ai-agent-pid777")?;
+    Ok(serde_json::json!({
+        "trusted_caller_view": trusted,
+        "untrusted_or_hijacked_ai_view": intruder
+    }))
+}
+
 pub struct CloakedVault {
     master_key: [u8; 32],
     tier: CryptoTier,

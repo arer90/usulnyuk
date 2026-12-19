@@ -9,8 +9,8 @@ description: Use when running Usulnyuk's HWN (Hwanghon / 황혼) isolated 12-sce
 
 ## Workflow
 
-1. **Execute the Isolated Drill (`usn_hwn_redteam_run`)**
-   - Call `usn_hwn_redteam_run` with the requested `category`:
+1. **Execute the Isolated Drill (local)**
+   - The default plugin connection is read-only, so the drill is not exposed as a tool. Have the user run `usn hwn redteam run --category <category> --json` on their machine and share the scorecard. Categories:
      - `all` — full 12-scenario suite
      - `mitre` — MITRE ATT&CK malware, persistence, and ransomware scenarios
      - `owasp-ai` — OWASP Agentic AI prompt-injection, tool-abuse, and exfiltration scenarios

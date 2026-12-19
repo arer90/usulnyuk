@@ -9,6 +9,14 @@ Usulnyuk is an ultra-light, zero-telemetry security and AI defense toolkit organ
 - **HWN Deception (`hwn-deception`)**: Demonstrates cloaked original-value masking with watermarked decoys against hijacked AI sessions and explains stealth canary defenses.
 - **HWN Red-Team (`hwn-redteam`)**: Provides an isolated 12-scenario MITRE ATT&CK, OWASP Agentic AI, and resilience security scorecard.
 
+## How it runs
+
+Everything runs locally through the `usn` binary on your PATH; requests, logs and code never leave your machine.
+
+- **MCP tools** start `usn mcp serve --scope readonly --privacy strict`.
+- **Pre-execution check**: a `PreToolUse` hook passes each Bash, PowerShell, Read, Write and Edit call to `usn hook claude-pre-tool-use`. Normal work passes silently; flagged calls (destructive deletes, download-and-execute, secret reads or exfiltration, persistence, defense evasion) ask for your approval first. Set `USN_HOOK_MODE=deny` to block them instead.
+- If `usn` is not found, the hook reports an error and the call proceeds, so the plugin never locks you out.
+
 ## License
 
 Licensed under the Apache License, Version 2.0.

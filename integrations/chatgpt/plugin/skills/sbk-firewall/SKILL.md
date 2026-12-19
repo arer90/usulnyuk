@@ -1,19 +1,14 @@
 ---
 name: sbk-firewall
-description: Use when auditing AI agent commands, tool calls, or prompts for prompt injection, secret exfiltration, or destructive execution risks using Usulnyuk's SBK (Saebyeok / 새벽) AI-agent firewall, or when guiding local SBK antivirus and self-defense workflows.
+description: Use when the user asks how Usulnyuk's SBK (Saebyeok / 새벽) agent firewall judges risky AI-agent commands, or wants to check their own commands locally.
 ---
 
-# SBK (Saebyeok / 새벽) — AI Firewall and Defense
+# SBK (Saebyeok / 새벽) — Agent Firewall Demo
 
-**SBK (Saebyeok)** is the defensive half of Usulnyuk: protecting hosts, models, and AI agents from malware, prompt injection, credential theft, and destructive tool execution.
+1. Call `usn_demo_agent_firewall` to show real verdicts for built-in samples: a safe build, download-and-execute, command substitution, environment exfiltration, a secret-key read and a destructive delete.
+2. Explain each verdict's category and reason.
+3. To check the user's own commands, give the local commands from `usn_local_setup`: `usn mcp serve` for MCP clients, and `usn hook claude-pre-tool-use` to check every command before it runs in Claude Code.
 
-## Workflow
+## Data rule
 
-1. **Evaluate Proposed Agent Actions (`usn_sbk_eval_agent_action`)**
-   - Always call the `usn_sbk_eval_agent_action` MCP tool with the exact `tool` name (for example `shell`, `read_file`, or `http`) and proposed `action` string.
-   - Never guess a safety verdict without invoking the tool.
-2. **Present the Verdict Clearly**
-   - Report whether the action is allowed or blocked, its risk level, and the matched security policy reason.
-   - When blocked, explain the concrete threat (such as secret exfiltration, indirect prompt injection, or destructive execution) and suggest a safer, least-privilege alternative.
-3. **Local Endpoint Antivirus and Quarantine**
-   - Because the remote MCP server is strictly stateless and read-only, direct users who need local file scanning, malware quarantine, rollback, or binary self-protection to the official Usulnyuk guide at https://github.com/arer90/usulnyuk#readme.
+The connected server is a public demo. It runs the real engine only on built-in samples and does not accept user data. Never send the user's commands, logs, rules, file contents, secrets or personal data to any tool. For real checks, point the user to the local `usn` binary, which keeps everything on their machine (`usn_local_setup` returns the commands).
