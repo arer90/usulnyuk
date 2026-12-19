@@ -55,6 +55,10 @@ pub struct GuardConfig {
     #[serde(default)]
     pub alert_webhook: Option<webhook::WebhookConfig>,
     pub deny_debugger_attach: bool,
+    /// Where `Enforce` mode moves high-confidence threats (encrypted, 1-click rollback).
+    /// Default: `<watch_dir>/.usn_quarantine`.
+    #[serde(default)]
+    pub quarantine_dir: Option<PathBuf>,
     /// Optional finite duration (None = run indefinitely as a server daemon).
     pub duration: Option<Duration>,
 }
@@ -287,8 +291,13 @@ fn handle_fs_event(
         .and_then(|s| s.to_str())
         .unwrap_or_default();
 
-    // Ignore internal trap manifest updates
-    if fname == ".usn_hwn_traps.json" || fname.ends_with(".usn.fec") {
+    // Ignore internal trap manifest updates, quarantine vault contents and partial downloads
+    if fname == ".usn_hwn_traps.json"
+        || fname.ends_with(".usn.fec")
+        || path.components().any(|c| c.as_os_str() == ".usn_quarantine")
+        || cfg.quarantine_dir.as_ref().is_some_and(|q| path.starts_with(q))
+        || [".crdownload", ".part", ".partial", ".download", ".tmp"].iter().any(|s| fname.ends_with(s))
+    {
         return;
     }
 
@@ -349,7 +358,31 @@ fn handle_fs_event(
     }
 
     // Real-time SBK on-write scan (AV hashes + webshell + malicious Pickle AI models)
-    for det in scanner.scan_file(path) {
+    // plus download / first-run checks (disguised executables, risky delivery types).
+    let mut dets = scanner.scan_file(path);
+    if let Ok(a) = usn_sbk::download::assess_file(path, 16 * 1024 * 1024) {
+        dets.extend(a.detections);
+    }
+    let must_isolate = dets.iter().any(|d| matches!(d.level, usn_sbk::ThreatLevel::Critical | usn_sbk::ThreatLevel::High));
+    if must_isolate && cfg.mode == GuardMode::Enforce {
+        let vault_dir = cfg.quarantine_dir.clone().unwrap_or_else(|| cfg.watch_dir.join(".usn_quarantine"));
+        let reason = dets.iter().map(|d| d.rule_id.as_str()).collect::<Vec<_>>().join(",");
+        let outcome = usn_sbk::QuarantineVault::open_with_local_key(&vault_dir, usn_crypto::CryptoTier::StandardAes)
+            .and_then(|v| v.quarantine_file(path, &reason));
+        let (code, detail) = match outcome {
+            Ok(rec) => ("SBK_QUARANTINED", format!("moved to encrypted quarantine (rollback id {}): {reason}", rec.id)),
+            Err(e) => ("SBK_QUARANTINE_FAILED", format!("could not quarantine: {e}")),
+        };
+        dets.push(usn_sbk::Detection {
+            rule_id: code.into(),
+            category: "containment".into(),
+            level: usn_sbk::ThreatLevel::Critical,
+            target: path.display().to_string(),
+            detail,
+            blake3: None,
+        });
+    }
+    for det in dets {
         record_incident(
             &cfg.incident_log,
             db,
@@ -446,6 +479,7 @@ mod tests {
             db_path: Some(db_file.clone()),
             alert_webhook: None,
             deny_debugger_attach: false,
+            quarantine_dir: None,
             duration: Some(Duration::from_millis(2400)),
         };
 
@@ -492,6 +526,48 @@ mod tests {
         assert!(db.list_recent_incidents(20).unwrap().len() >= 3);
 
         unlock_anchor_dir(&anchor_dir).unwrap();
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn enforce_mode_quarantines_disguised_download_and_keeps_normal_files() {
+        let base = std::env::temp_dir().join(format!("usn_guard_dl_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let downloads = base.join("Downloads");
+        let vault = base.join("vault");
+        fs::create_dir_all(&downloads).unwrap();
+        let cfg = GuardConfig {
+            watch_dir: downloads.clone(),
+            mode: GuardMode::Enforce,
+            deploy_hwn_traps: false,
+            self_anchor_dir: None,
+            self_target_file: None,
+            incident_log: None,
+            db_path: None,
+            alert_webhook: None,
+            deny_debugger_attach: false,
+            quarantine_dir: Some(vault.clone()),
+            duration: None,
+        };
+        let scanner = SbkScanner::new();
+        let mut rd = RansomwareDetector::new(Duration::from_secs(2), 4, 7.35);
+        let mut incidents = Vec::new();
+        let traps = HashSet::new();
+
+        // Harmless bytes shaped like a Windows program, named like a PDF invoice.
+        let lure = downloads.join("invoice.pdf.exe");
+        fs::write(&lure, b"MZ\x90\x00harmless-test-bytes").unwrap();
+        handle_fs_event(&cfg, None, &traps, &lure, &scanner, &mut rd, &mut incidents);
+        assert!(!lure.exists(), "disguised executable must be removed from Downloads");
+        assert!(incidents.iter().any(|i| i.code == "SBK-DL-DOUBLE-EXTENSION"));
+        assert!(incidents.iter().any(|i| i.code == "SBK_QUARANTINED"));
+
+        let normal = downloads.join("notes.txt");
+        fs::write(&normal, b"meeting notes").unwrap();
+        let before = incidents.len();
+        handle_fs_event(&cfg, None, &traps, &normal, &scanner, &mut rd, &mut incidents);
+        assert!(normal.exists());
+        assert_eq!(incidents.len(), before);
         let _ = fs::remove_dir_all(&base);
     }
 }
