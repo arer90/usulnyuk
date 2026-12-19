@@ -23,6 +23,7 @@ use usn_crypto::{
     derive_key_argon2id, open_symmetric, seal_symmetric, ArchivalSlhKeypair, CryptoTier,
     HybridKemKeypair, HybridSigningKeypair, HybridVerifyKey,
 };
+#[cfg(feature = "dashboard")]
 use usn_dashboard::{build_multi_ai_triage_packet, serve_dashboard, DashboardConfig};
 use usn_db::UsnDatabase;
 use usn_governor::WorkloadGovernor;
@@ -41,6 +42,8 @@ use usn_intel::{
 const DEFAULT_INTEL_URL: &str = "https://github.com/arer90/usulnyuk/releases/download/intel-latest/latest.usnpack";
 
 mod launcher;
+// Without `mcp` only `detect_installed_ai_clients` is used; the config writers stay compiled.
+#[cfg_attr(not(feature = "mcp"), allow(dead_code))]
 mod setup_ai;
 mod tui;
 use usn_hwn::{
@@ -51,6 +54,7 @@ use usn_hwn::{
 use usn_lowlevel::{
     apply_low_interference_priority, audit_memory_security, GuardedSecret, HardwareProfile,
 };
+#[cfg(feature = "mcp")]
 use usn_mcp::{
     handle_jsonrpc_line, serve_http_hardened, serve_stdio_with_privacy, McpScope,
 };
@@ -1385,12 +1389,20 @@ fn main() -> Result<()> {
                 incident_log,
                 privacy,
             } => {
-                let pkt = build_multi_ai_triage_packet(
-                    db.as_deref(),
-                    incident_log.as_deref(),
-                    privacy.into(),
-                );
-                println!("{}", serde_json::to_string_pretty(&pkt)?);
+                #[cfg(not(feature = "dashboard"))]
+                {
+                    let _ = (db, incident_log, privacy);
+                    return Err(feature_missing("dashboard"));
+                }
+                #[cfg(feature = "dashboard")]
+                {
+                    let pkt = build_multi_ai_triage_packet(
+                        db.as_deref(),
+                        incident_log.as_deref(),
+                        privacy.into(),
+                    );
+                    println!("{}", serde_json::to_string_pretty(&pkt)?);
+                }
             }
         },
         Commands::SelfProtect { cmd } => match cmd {
@@ -1630,26 +1642,34 @@ fn main() -> Result<()> {
             detected_only,
             usn_bin,
         } => {
-            let scope_str = match scope {
-                ScopeArg::Readonly => "readonly",
-                ScopeArg::Operator => "operator",
-                ScopeArg::Recovery => "recovery",
-            };
-            let priv_str = match privacy {
-                PrivacyArg::Standard => "standard",
-                PrivacyArg::Pseudonymous => "pseudonymous",
-                PrivacyArg::Strict => "strict",
-            };
-            let summary = setup_ai::run_setup_ai(setup_ai::SetupAiOptions {
-                target: target.into(),
-                scope: scope_str.into(),
-                privacy: priv_str.into(),
-                dry_run,
-                usn_bin,
-                home_override: None,
-                detected_only,
-            })?;
-            println!("{}", serde_json::to_string_pretty(&summary)?);
+            #[cfg(not(feature = "mcp"))]
+            {
+                let _ = (target, scope, privacy, dry_run, detected_only, usn_bin);
+                return Err(feature_missing("mcp"));
+            }
+            #[cfg(feature = "mcp")]
+            {
+                let scope_str = match scope {
+                    ScopeArg::Readonly => "readonly",
+                    ScopeArg::Operator => "operator",
+                    ScopeArg::Recovery => "recovery",
+                };
+                let priv_str = match privacy {
+                    PrivacyArg::Standard => "standard",
+                    PrivacyArg::Pseudonymous => "pseudonymous",
+                    PrivacyArg::Strict => "strict",
+                };
+                let summary = setup_ai::run_setup_ai(setup_ai::SetupAiOptions {
+                    target: target.into(),
+                    scope: scope_str.into(),
+                    privacy: priv_str.into(),
+                    dry_run,
+                    usn_bin,
+                    home_override: None,
+                    detected_only,
+                })?;
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            }
         }
         Commands::Alert { cmd } => match cmd {
             AlertCmd::Test {
@@ -1789,41 +1809,49 @@ fn main() -> Result<()> {
                 }
             }
         },
-        Commands::Mcp { cmd } => match cmd {
-            McpCmd::Serve { scope, privacy } => {
-                if let Some(p) = selfpin::problem() {
-                    eprintln!("usulnyuk self-check WARNING: {p}. Verify the install, then run `usn self pin`.");
+        Commands::Mcp { cmd } => {
+            #[cfg(not(feature = "mcp"))]
+            {
+                let _ = cmd;
+                return Err(feature_missing("mcp"));
+            }
+            #[cfg(feature = "mcp")]
+            match cmd {
+                McpCmd::Serve { scope, privacy } => {
+                    if let Some(p) = selfpin::problem() {
+                        eprintln!("usulnyuk self-check WARNING: {p}. Verify the install, then run `usn self pin`.");
+                    }
+                    let s = match scope {
+                        ScopeArg::Readonly => McpScope::Readonly,
+                        ScopeArg::Operator => McpScope::Operator,
+                        ScopeArg::Recovery => McpScope::Recovery,
+                    };
+                    serve_stdio_with_privacy(s, privacy.into())?;
                 }
-                let s = match scope {
-                    ScopeArg::Readonly => McpScope::Readonly,
-                    ScopeArg::Operator => McpScope::Operator,
-                    ScopeArg::Recovery => McpScope::Recovery,
-                };
-                serve_stdio_with_privacy(s, privacy.into())?;
+                McpCmd::ServeHttp {
+                    bind,
+                    token,
+                    scope,
+                    privacy,
+                    allow_non_loopback,
+                } => {
+                    let resolved_token = token
+                        .or_else(|| std::env::var("USN_MCP_TOKEN").ok())
+                        .filter(|t| !t.trim().is_empty())
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "MCP Bearer token required: set `USN_MCP_TOKEN` env var (recommended) or pass `--token`"
+                            )
+                        })?;
+                    let s = match scope {
+                        ScopeArg::Readonly => McpScope::Readonly,
+                        ScopeArg::Operator => McpScope::Operator,
+                        ScopeArg::Recovery => McpScope::Recovery,
+                    };
+                    serve_http_hardened(&bind, &resolved_token, s, privacy.into(), allow_non_loopback)?;
+                }
             }
-            McpCmd::ServeHttp {
-                bind,
-                token,
-                scope,
-                privacy,
-                allow_non_loopback,
-            } => {
-                let resolved_token = token
-                    .or_else(|| std::env::var("USN_MCP_TOKEN").ok())
-                    .filter(|t| !t.trim().is_empty())
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "MCP Bearer token required: set `USN_MCP_TOKEN` env var (recommended) or pass `--token`"
-                        )
-                    })?;
-                let s = match scope {
-                    ScopeArg::Readonly => McpScope::Readonly,
-                    ScopeArg::Operator => McpScope::Operator,
-                    ScopeArg::Recovery => McpScope::Recovery,
-                };
-                serve_http_hardened(&bind, &resolved_token, s, privacy.into(), allow_non_loopback)?;
-            }
-        },
+        }
         Commands::Dashboard {
             bind,
             token,
@@ -1834,34 +1862,50 @@ fn main() -> Result<()> {
             db,
             incident_log,
         } => {
-            let resolved_bind = if public_demo && bind == "127.0.0.1:8788" {
-                let port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_string());
-                format!("0.0.0.0:{port}")
-            } else {
-                bind
-            };
-            let resolved_token = token
-                .or_else(|| std::env::var("USN_MCP_TOKEN").ok())
-                .filter(|t| !t.trim().is_empty());
-            let s = match scope {
-                ScopeArg::Readonly => McpScope::Readonly,
-                ScopeArg::Operator => McpScope::Operator,
-                ScopeArg::Recovery => McpScope::Recovery,
-            };
-            serve_dashboard(DashboardConfig {
-                bind_addr: resolved_bind,
-                bearer_token: resolved_token,
-                privacy: privacy.into(),
-                mcp_scope: s,
-                allow_non_loopback,
-                public_demo,
-                db_path: db,
-                incident_log,
-            })?;
+            #[cfg(not(feature = "dashboard"))]
+            {
+                let _ = (bind, token, privacy, scope, allow_non_loopback, public_demo, db, incident_log);
+                return Err(feature_missing("dashboard"));
+            }
+            #[cfg(feature = "dashboard")]
+            {
+                let resolved_bind = if public_demo && bind == "127.0.0.1:8788" {
+                    let port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_string());
+                    format!("0.0.0.0:{port}")
+                } else {
+                    bind
+                };
+                let resolved_token = token
+                    .or_else(|| std::env::var("USN_MCP_TOKEN").ok())
+                    .filter(|t| !t.trim().is_empty());
+                let s = match scope {
+                    ScopeArg::Readonly => McpScope::Readonly,
+                    ScopeArg::Operator => McpScope::Operator,
+                    ScopeArg::Recovery => McpScope::Recovery,
+                };
+                serve_dashboard(DashboardConfig {
+                    bind_addr: resolved_bind,
+                    bearer_token: resolved_token,
+                    privacy: privacy.into(),
+                    mcp_scope: s,
+                    allow_non_loopback,
+                    public_demo,
+                    db_path: db,
+                    incident_log,
+                })?;
+            }
         }
         Commands::Bench => run_full_bench()?,
     }
     Ok(())
+}
+
+#[cfg(not(feature = "dashboard"))]
+fn feature_missing(feature: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "this usn build was made without the `{feature}` feature; rebuild with \
+         `cargo build --release --bin usn --features {feature}` or install a full release binary"
+    )
 }
 
 fn build_launch_options(
@@ -2432,23 +2476,29 @@ fn run_full_bench() -> Result<()> {
         fan.platform
     );
 
-    // 13. Built-in Rust MCP Server Self-Test (Local stdio & Remote HTTP Bearer + Privacy Scrubber)
-    println!("\n[13/13] Built-in Rust MCP Server (Hermes Agent + Privacy Scrubber + Prompt-Injection Guard):");
-    let init = handle_jsonrpc_line(
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
-        McpScope::Readonly,
-    )
-    .unwrap();
-    let tools = handle_jsonrpc_line(
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
-        McpScope::Recovery,
-    )
-    .unwrap();
-    let tool_count = tools["result"]["tools"].as_array().map(|a| a.len()).unwrap_or(0);
-    println!(
-        "  [OK] MCP handshake server={} | full recovery-scope tools exposed={} | Bearer HTTP + PII anonymizer + prompt-injection boundary active",
-        init["result"]["serverInfo"]["name"], tool_count
-    );
+    #[cfg(feature = "mcp")]
+    {
+        // 13. Built-in Rust MCP Server Self-Test (Local stdio & Remote HTTP Bearer + Privacy Scrubber)
+        println!("\n[13/13] Built-in Rust MCP Server (Hermes Agent + Privacy Scrubber + Prompt-Injection Guard):");
+        let init = handle_jsonrpc_line(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+            McpScope::Readonly,
+        )
+        .unwrap();
+        let tools = handle_jsonrpc_line(
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+            McpScope::Recovery,
+        )
+        .unwrap();
+        let tool_count = tools["result"]["tools"].as_array().map(|a| a.len()).unwrap_or(0);
+        println!(
+            "  [OK] MCP handshake server={} | full recovery-scope tools exposed={} | Bearer HTTP + PII anonymizer + prompt-injection boundary active",
+            init["result"]["serverInfo"]["name"], tool_count
+        );
+
+    }
+    #[cfg(not(feature = "mcp"))]
+    println!("\n[13/13] Built-in MCP Server: skipped (built without the `mcp` feature)");
 
     let _ = fs::remove_dir_all(&bench_dir);
     println!("\nALL 13 USULNYUK MULTIDISCIPLINARY PILLARS VERIFIED SUCCESSFULLY.");

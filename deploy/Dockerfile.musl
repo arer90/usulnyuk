@@ -13,7 +13,7 @@ COPY crates ./crates
 
 ENV RUSTFLAGS="-C target-feature=+crt-static"
 RUN rustup target add "${TARGET_ARCH}-unknown-linux-musl" || true
-RUN cargo build --release --target "${TARGET_ARCH}-unknown-linux-musl" --bin usn \
+RUN cargo build --release --target "${TARGET_ARCH}-unknown-linux-musl" --bin usn --features full \
     && cp "target/${TARGET_ARCH}-unknown-linux-musl/release/usn" /usn-static
 
 FROM scratch AS export
