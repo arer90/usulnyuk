@@ -59,23 +59,29 @@ fn patch_paths(patch: &str) -> Vec<String> {
         .collect()
 }
 
-fn normalise(agent: Agent, ev: &Value) -> Option<Call> {
-    let (tool, input) = match agent {
-        Agent::Claude | Agent::Codex => (ev.get("tool_name")?.as_str()?, ev.get("tool_input").cloned().unwrap_or(Value::Null)),
-        Agent::Antigravity => {
-            let tc = ev.get("toolCall")?;
-            (tc.get("name")?.as_str()?, tc.get("args").cloned().unwrap_or(Value::Null))
-        }
+/// The call in agent-neutral form; `Ok(None)` for a call with nothing to check, `Err` when
+/// the event does not have the shape this hook expects (so it cannot be judged).
+fn normalise(agent: Agent, ev: &Value) -> Result<Option<Call>, String> {
+    let named = match agent {
+        Agent::Claude | Agent::Codex => ev
+            .get("tool_name")
+            .and_then(Value::as_str)
+            .map(|t| (t, ev.get("tool_input").cloned().unwrap_or(Value::Null))),
+        Agent::Antigravity => ev.get("toolCall").and_then(|tc| {
+            tc.get("name").and_then(Value::as_str).map(|t| (t, tc.get("args").cloned().unwrap_or(Value::Null)))
+        }),
     };
+    let (tool, input) = named.ok_or_else(|| "no tool name in the event".to_string())?;
+    let missing = |what: &str| format!("`{tool}` call has no {what}");
     let mut c = Call::default();
     match (agent, tool) {
         (_, "Bash" | "PowerShell") | (Agent::Antigravity, "run_command") => {
-            let cmd = s(&input, "command").or_else(|| s(&input, "CommandLine"))?;
+            let cmd = s(&input, "command").or_else(|| s(&input, "CommandLine")).ok_or_else(|| missing("command"))?;
             c.checks.push(("shell", cmd.clone()));
             c.texts.push(cmd);
         }
         (Agent::Codex, "apply_patch") => {
-            let patch = s(&input, "command").or_else(|| s(&input, "patch"))?;
+            let patch = s(&input, "command").or_else(|| s(&input, "patch")).ok_or_else(|| missing("patch"))?;
             for p in patch_paths(&patch) {
                 c.checks.push(("file", p.clone()));
                 c.path.get_or_insert(p);
@@ -84,7 +90,10 @@ fn normalise(agent: Agent, ev: &Value) -> Option<Call> {
         }
         (Agent::Claude, "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit")
         | (Agent::Antigravity, "read_file" | "write_file" | "edit_file" | "view_file" | "write_to_file" | "replace_file_content") => {
-            let p = s(&input, "file_path").or_else(|| s(&input, "notebook_path")).or_else(|| s(&input, "Path"))?;
+            let p = s(&input, "file_path")
+                .or_else(|| s(&input, "notebook_path"))
+                .or_else(|| s(&input, "Path"))
+                .ok_or_else(|| missing("file path"))?;
             c.checks.push(("file", p.clone()));
             c.path = Some(p);
             for k in ["content", "new_string", "new_source", "Content", "Replacement"] {
@@ -98,12 +107,12 @@ fn normalise(agent: Agent, ev: &Value) -> Option<Call> {
             // Any other tool (MCP calls, web fetch, ...): no firewall rule applies, but a
             // decoy value inside its arguments is still exfiltration.
             if input.is_null() {
-                return None;
+                return Ok(None);
             }
             c.texts.push(input.to_string());
         }
     }
-    Some(c)
+    Ok(Some(c))
 }
 
 fn decide(agent: Agent, call: &Call, reg: &Registry, self_problem: Option<&str>, deny_mode: bool) -> Option<Decision> {
@@ -172,10 +181,18 @@ fn render(agent: Agent, d: Option<Decision>) -> Option<String> {
 
 /// Build the hook's stdout for one event, or `None` to print nothing.
 pub fn pre_tool_use(agent: Agent, event_json: &str, reg: &Registry, self_problem: Option<&str>, deny_mode: bool) -> Option<String> {
-    let decision = serde_json::from_str::<Value>(event_json)
-        .ok()
-        .and_then(|ev| normalise(agent, &ev))
-        .and_then(|call| decide(agent, &call, reg, self_problem, deny_mode));
+    let parsed = serde_json::from_str::<Value>(event_json)
+        .map_err(|e| format!("invalid JSON: {e}"))
+        .and_then(|ev| normalise(agent, &ev));
+    let decision = match parsed {
+        Ok(call) => call.and_then(|call| decide(agent, &call, reg, self_problem, deny_mode)),
+        // A changed event format must not turn the hook into an allow-everything switch.
+        // Codex has no "ask", and denying would block every call, so it gets a warning.
+        Err(why) => {
+            let msg = format!("usulnyuk could not read this tool call ({why}); check it yourself before allowing it.");
+            Some(if agent == Agent::Codex { Decision::Warn(msg) } else { Decision::Ask(msg) })
+        }
+    };
     render(agent, decision)
 }
 
@@ -224,7 +241,7 @@ mod tests {
         assert!(claude_pre_tool_use(&ev("Bash", json!({ "command": "cargo test --workspace" })), false).is_none());
         assert!(claude_pre_tool_use(&ev("Read", json!({ "file_path": "src/main.rs" })), false).is_none());
         assert!(claude_pre_tool_use(&ev("WebSearch", json!({ "query": "rust" })), false).is_none());
-        assert!(claude_pre_tool_use("not json", false).is_none());
+        assert!(claude_pre_tool_use("not json", false).unwrap().contains("could not read"));
     }
 
     #[test]
@@ -261,8 +278,25 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&allow).unwrap()["decision"], "allow");
         let ask = pre_tool_use(Agent::Antigravity, &ag("read_file", json!({ "Path": "/home/u/.aws/credentials" })), &r, None, false).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&ask).unwrap()["decision"], "ask");
-        let garbage = pre_tool_use(Agent::Antigravity, "{", &r, None, false).unwrap();
-        assert!(garbage.contains("allow"));
+        let listing = pre_tool_use(Agent::Antigravity, &ag("list_dir", Value::Null), &r, None, false).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&listing).unwrap()["decision"], "allow");
+    }
+
+    #[test]
+    fn unreadable_calls_are_not_waved_through() {
+        let r = Registry::default();
+        let decision = |out: Option<String>| out.map(|o| serde_json::from_str::<Value>(&o).unwrap());
+        // Broken event, or a shell tool whose command field was renamed: ask, never allow.
+        let garbage = decision(pre_tool_use(Agent::Antigravity, "{", &r, None, false)).unwrap();
+        assert_eq!(garbage["decision"], "ask");
+        assert!(garbage["reason"].as_str().unwrap().contains("could not read"));
+        let renamed = decision(pre_tool_use(Agent::Antigravity, &ag("run_command", json!({ "Cmd": "rm -rf ~" })), &r, None, false)).unwrap();
+        assert_eq!(renamed["decision"], "ask");
+        let claude = decision(pre_tool_use(Agent::Claude, &ev("Bash", json!({ "cmd": "rm -rf ~" })), &r, None, false)).unwrap();
+        assert_eq!(claude["hookSpecificOutput"]["permissionDecision"], "ask");
+        // Codex has no "ask": warn instead of blocking every call after a format change.
+        let codex = decision(pre_tool_use(Agent::Codex, "not json", &r, None, false)).unwrap();
+        assert!(codex["systemMessage"].as_str().unwrap().contains("could not read"));
     }
 
     #[test]
