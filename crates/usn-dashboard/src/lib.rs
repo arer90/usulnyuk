@@ -587,10 +587,11 @@ pub fn handle_dashboard_conn_ex(
         }
     }
 
-    // A loopback dashboard is only for this machine. A browser page on another site can still
-    // reach 127.0.0.1 (DNS rebinding sends that site's Host; a cross-site request sends its
-    // Origin), so both must name the local host.
-    let loopback = !public_demo && stream.local_addr().is_ok_and(|a| a.ip().is_loopback());
+    // A loopback dashboard without a token is only for this machine. A browser page on another
+    // site can still reach 127.0.0.1 (DNS rebinding sends that site's Host; a cross-site request
+    // sends its Origin), so both must name the local host. With a token the page cannot
+    // authenticate anyway, and a reverse proxy on this host may forward its public Host.
+    let loopback = !public_demo && expected_token.is_none() && stream.local_addr().is_ok_and(|a| a.ip().is_loopback());
     if loopback {
         let origin_host = origin.as_deref().map(|o| o.split_once("://").map_or(o, |(_, h)| h));
         let foreign = |h: Option<&str>| h.is_some_and(|h| !is_local_host(h));
@@ -842,12 +843,16 @@ mod tests {
 
     /// Send one request to a loopback dashboard with no token and return the response.
     fn loopback_request(req: &[u8]) -> String {
+        loopback_request_with(None, req)
+    }
+
+    fn loopback_request_with(token: Option<&'static str>, req: &[u8]) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let srv = std::thread::spawn(move || {
             let sc = PrivacyScrubber::new(PrivacyMode::StrictAnonymous);
             if let Ok((s, _)) = listener.accept() {
-                let _ = handle_dashboard_conn(s, None, "http://127.0.0.1", PrivacyMode::StrictAnonymous, McpScope::Readonly, &sc, None, None);
+                let _ = handle_dashboard_conn(s, token, "http://127.0.0.1", PrivacyMode::StrictAnonymous, McpScope::Readonly, &sc, None, None);
             }
         });
         let mut c = TcpStream::connect(addr).unwrap();
@@ -868,6 +873,12 @@ mod tests {
         // Cross-site request from a browser tab: Origin is another site.
         let r = loopback_request(b"POST /api/v1/sbk/agent-guard HTTP/1.1\r\nHost: 127.0.0.1:8788\r\nOrigin: https://evil.example\r\nContent-Length: 2\r\n\r\n{}");
         assert!(r.contains("403 Forbidden"), "{r}");
+        // With a token (e.g. behind a reverse proxy that forwards the public Host), a page on
+        // another site cannot supply the token, so the Host check does not apply.
+        let r = loopback_request_with(Some("tok"), b"GET /api/v1/status HTTP/1.1\r\nHost: dash.example.com\r\nAuthorization: Bearer tok\r\n\r\n");
+        assert!(r.contains("200 OK"), "{r}");
+        let r = loopback_request_with(Some("tok"), b"GET /api/v1/status HTTP/1.1\r\nHost: dash.example.com\r\n\r\n");
+        assert!(r.contains("401"), "{r}");
         // Missing Host is not a browser; local names and the dashboard's own origin pass.
         for ok in [
             &b"GET /health HTTP/1.1\r\nHost: localhost:8788\r\n\r\n"[..],

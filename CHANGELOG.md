@@ -8,13 +8,14 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 ## [Unreleased]
 
 ### Security
-- Files over 16 MiB are no longer skipped: they get a streamed BLAKE3 hash check and the pickle
-  model check, which reads only the pickle (ZIP central directory, ZIP64 included). A 300 MB
-  `.pt` with a malicious `data.pkl` is detected at 14 MB peak memory. Text patterns and YARA
-  still skip them; `ScanReport.content_skipped` counts those files.
+- Model files over 16 MiB (model extension, ZIP or pickle header) are no longer skipped: they get
+  a streamed BLAKE3 hash check and the pickle check, which reads only the pickle (ZIP central
+  directory, ZIP64 included) under one 64 MiB budget per file. A 300 MB `.pt` with a malicious
+  `data.pkl` is detected at 14 MB peak memory. Other large files are not read; text patterns and
+  YARA skip all large files, and `ScanReport.content_skipped` counts them.
 - Small ZIP64 models whose local headers carry no sizes are now inspected.
-- The loopback dashboard refuses requests whose `Host` or `Origin` is another site (DNS
-  rebinding, cross-site requests).
+- A loopback dashboard without a token refuses requests whose `Host` or `Origin` is another
+  site (DNS rebinding, cross-site requests).
 - The intel publisher key is built into `usn`; `intel update` no longer needs a key downloaded
   from the repository's `main` branch.
 - CI and release workflows pin every GitHub Action to a commit SHA; Dependabot proposes updates.
