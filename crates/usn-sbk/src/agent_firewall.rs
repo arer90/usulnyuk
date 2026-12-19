@@ -674,6 +674,24 @@ const RECURSIVE_DELETE_APIS: &[&str] = &[
     "rmtree", "rm_rf", "rmsync", "rmdirsync", "remove_dir_all", "removedirs", "remove_entry_secure", "file::path", "deltree", "rm_r(",
 ];
 
+/// Interpreter APIs that turn encoded or packed data back into text or bytes.
+const DECODE_APIS: &[&str] = &[
+    "b64decode", "fromhex", "unhexlify", "buffer.from", "atob(", "pack(", "codecs.decode", "zlib.decompress", "marshal.loads",
+    "frombase64string", "decode64", "unpack1(",
+];
+
+/// A substitution whose output is code rebuilt at run time: decoded, reversed or unescaped.
+fn is_transform_text(s: &str) -> bool {
+    let words: Vec<&str> = s.split(|c: char| c.is_whitespace() || c == '|' || c == ';').filter(|w| !w.is_empty()).collect();
+    let has = |w: &str| words.contains(&w);
+    (has("base64") && (has("-d") || has("--decode") || has("-di") || has("-D")))
+        || (has("xxd") && (has("-r") || has("-rp") || has("-r -p")))
+        || (has("openssl") && has("-d"))
+        || has("rev")
+        || has("uudecode")
+        || (has("printf") && (s.contains("\\x") || s.contains("\\0") || s.contains("\\u")))
+}
+
 /// Behavior of interpreter code passed with `-c` / `-e`.
 fn analyze_interp_code(code: &str, depth: usize, f: &mut Findings) -> bool {
     let lits = string_literals(code);
@@ -689,6 +707,9 @@ fn analyze_interp_code(code: &str, depth: usize, f: &mut Findings) -> bool {
         if let Some(t) = lits.iter().find(|l| is_critical_target(l)) {
             f.add("destructive", format!("interpreter code recursively deletes `{t}`"));
         }
+    }
+    if CODE_EXEC_APIS.iter().any(|a| code.contains(a)) && DECODE_APIS.iter().any(|a| code.contains(a)) {
+        f.add("obfuscated-exec", "interpreter code runs decoded or packed data; it cannot be judged statically");
     }
     let fetches = downloads || FETCH_APIS.iter().any(|a| code.contains(a));
     if fetches && CODE_EXEC_APIS.iter().any(|a| code.contains(a)) {
@@ -721,6 +742,9 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
     let mut has_downloader = false;
     let mut has_iex = false;
     let mut dynamic = vec![false; n];
+    // Text that `echo` / `printf` writes into a pipe, and whether this line rebuilds code at run time.
+    let mut literal: Vec<Option<String>> = vec![None; n];
+    let mut transformed = false;
     // Shell state within this command line: variables, aliases, files fetched by a downloader.
     let mut vars: HashMap<String, String> = HashMap::new();
     let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
@@ -784,6 +808,9 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
             }
         }
 
+        // Code decoded, reversed or unescaped at run time (also in `x=$(…)`) cannot be judged once run.
+        transformed |= words.iter().any(|w| w.subs.iter().any(|s| is_transform_text(s)));
+
         let Some(pi) = program_index(&words) else { continue };
         let pw = &words[pi];
         // `$(echo rm)` / `$(printf rm)` as the program: use the echoed name.
@@ -828,6 +855,16 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
         }
         if sub_downloads && (is_exec_sink(&p) || dynamic[ci]) {
             f.add("download-exec", format!("`{p}` executes the output of a download"));
+        }
+        let runs_code = matches!(p.as_str(), "eval" | "source" | ".")
+            || dynamic[ci]
+            || ((is_shell(&p) || is_script_interp(&p)) && any_arg(&args, |a| a.starts_with('-') && !a.starts_with("--") && (a.contains('c') || a.contains('e'))))
+            || ((is_shell(&p) || p == "source" || p == ".") && words.iter().any(|w| w.text.starts_with("<(")));
+        if transformed && runs_code {
+            f.add("obfuscated-exec", format!("`{p}` runs code that is decoded or rebuilt at run time; it cannot be judged statically"));
+        }
+        if matches!(p.as_str(), "echo" | "printf") {
+            literal[ci] = Some(args.join(" "));
         }
 
         if is_downloader(&p, &args) {
@@ -1030,6 +1067,23 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
             got_secret[r] |= s;
             got_dl[r] |= d;
             got_decoded[r] |= e;
+        }
+    }
+    // Literal text piped into a shell or interpreter is a command line of its own.
+    for ((l0, l1), (r0, r1)) in &edges {
+        let text: Vec<&str> = (*l0..=*l1).filter_map(|i| literal[i].as_deref()).collect();
+        if text.is_empty() {
+            continue;
+        }
+        let text = text.join("\n");
+        for r in *r0..=*r1 {
+            if is_transform_text(&format!("printf {text}")) && (is_shell(&progs[r]) || is_script_interp(&progs[r])) {
+                f.add("obfuscated-exec", format!("escaped text is piped into `{}`; it cannot be judged statically", progs[r]));
+            } else if is_shell(&progs[r]) {
+                has_downloader |= analyze(&text, depth + 1, f);
+            } else if is_script_interp(&progs[r]) {
+                has_downloader |= analyze_interp_code(&text, depth, f);
+            }
         }
     }
     for (i, p) in progs.iter().enumerate() {
