@@ -2107,7 +2107,7 @@ fn check_files(paths: &[PathBuf], vault: Option<&std::path::Path>) -> Result<i32
 }
 
 fn load_or_create_quarantine_key(vault_dir: &std::path::Path) -> Result<[u8; 32]> {
-    use rand::RngCore;
+    use rand::Rng;
     fs::create_dir_all(vault_dir)?;
     let key_file = vault_dir.join(".vault.key");
     if key_file.exists() {
@@ -2120,7 +2120,7 @@ fn load_or_create_quarantine_key(vault_dir: &std::path::Path) -> Result<[u8; 32]
         anyhow::bail!("Corrupted quarantine key file at {}", key_file.display());
     }
     let mut key = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut key);
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut key);
     fs::write(&key_file, key)?;
     #[cfg(unix)]
     {

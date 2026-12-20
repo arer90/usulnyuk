@@ -933,10 +933,26 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     memchr::memmem::find(haystack, needle)
 }
 
+/// A process audit that could not run is reported as a finding, so callers never read
+/// "no detections" as a clean host when the OS process view was unavailable.
+fn process_audit_unavailable(reason: &str) -> Vec<Detection> {
+    vec![Detection {
+        rule_id: "SBK-AUDIT-UNAVAILABLE".into(),
+        category: "audit-unavailable".into(),
+        level: ThreatLevel::Medium,
+        target: "process-audit".into(),
+        detail: format!("Process audit could not read the OS process list: {reason}"),
+        blake3: None,
+    }]
+}
+
 /// Anti-Hacking Behavioral Invariant Auditor: detects AI-polymorphic attacks via OS process lineage
 /// (e.g., nginx/node/java/postgres spawning a shell, execution from `/tmp` or `/dev/shm`).
 pub fn audit_running_processes() -> Vec<Detection> {
-    let mut sys = System::new();
+    let mut sys = match System::new() {
+        Ok(sys) => sys,
+        Err(e) => return process_audit_unavailable(&e.to_string()),
+    };
     sys.refresh_processes(ProcessesToUpdate::All, true);
 
     let servers = [
@@ -1246,6 +1262,14 @@ fn write_durable_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_unavailable_process_view_is_reported_not_silent() {
+        let findings = super::process_audit_unavailable("permission denied");
+        assert_eq!(findings.len(), 1, "a failed audit must not look like a clean host");
+        assert_eq!(findings[0].rule_id, "SBK-AUDIT-UNAVAILABLE");
+        assert!(findings[0].detail.contains("permission denied"));
+    }
 
     #[test]
     fn the_running_scanner_executable_is_not_flagged() {
