@@ -13,6 +13,16 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
   as versions (3.1.10 is newer than 3.1.3; pre-releases sort before their release); PyPI names are
   normalized (PEP 503). Older packs with version prefixes still match.
 
+### Security
+- Dependencies moved to current major versions (rand 0.10, sysinfo 0.40, rusqlite 0.44,
+  ed25519/x25519-dalek 3.0, fips203/204/205 0.5, aes-gcm and chacha20poly1305 0.11, argon2 0.6,
+  walkdir 3.1, notify 9, toml 1.2). This picks up fixed releases of curve25519-dalek (5.1.0),
+  fips204 (0.5.1) and libsqlite3-sys (0.41.0). ascon-aead stays at 0.4, because 0.5 drops
+  Ascon128a and existing Tier-1 ciphertexts could no longer be opened. Intel packs signed by
+  v0.3.0 still verify, and packs signed by this build verify on v0.3.0.
+- The running-process audit reports `SBK-AUDIT-UNAVAILABLE` when the OS process list cannot be
+  read, instead of an empty result that looked like a clean host.
+
 ### Removed
 - `usn-ca` (portable compromise assessment) moved to the standalone Usulnyuk AV project, which
   builds a desktop antivirus on the same engine crates. This repository is the AI-agent side
