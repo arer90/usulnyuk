@@ -13,6 +13,11 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
   as versions (3.1.10 is newer than 3.1.3; pre-releases sort before their release); PyPI names are
   normalized (PEP 503). Older packs with version prefixes still match.
 
+### Removed
+- `usn-ca` (portable compromise assessment) moved to the standalone Usulnyuk AV project, which
+  builds a desktop antivirus on the same engine crates. This repository is the AI-agent side
+  (agent firewall hooks, MCP server, plugins, threat intel); the README now says so.
+
 ### Changed
 - Plugin skills and docs describe the current engine: firewall categories and hook coverage, a new
   `sbk-scan-audit` skill (scans, OSV dependency audit, `usn intel update`, `usn check`, reversible

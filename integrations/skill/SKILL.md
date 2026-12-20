@@ -23,7 +23,6 @@ Works with Antigravity, Claude Code, Gemini CLI, Codex, Hermes Agent, Cursor and
 - `usn sbk scan <dir> --db ~/.usulnyuk/intel/usulnyuk.db --yara-dir ~/.usulnyuk/intel/rules` (MCP `usn_sbk_scan` uses built-in rules) — hashes, YARA, webshells, miners, prompt-injection files, malicious pickle / PyTorch models.
 - `usn check <file>` — downloaded or untrusted files (exit 0 allow, 1 warn, 2 quarantine-level).
 - Quarantine: `--quarantine <vault>`; `usn sbk list-quarantine` and `usn sbk rollback --id <id>` restore.
-- `usn-ca scan` (build from source: `cargo install --path crates/usn-ca`) — Linux/macOS compromise assessment of autoruns, shell history, sudoers and accounts; writes `report.json` / `report.md`.
 - YARA rules: `usn intel verify-rule <file>` (MCP `usn_intel_verify_yara`); conditions support `$id`, `not`, `and`, `or`, parentheses and `any|all|N of them|(...)`; other syntax is rejected.
 
 ## Deception, real-time guard and drills (HWN)
