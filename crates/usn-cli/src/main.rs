@@ -1378,7 +1378,7 @@ fn main() -> Result<()> {
                     chrono::Utc::now(),
                 );
                 if downloaded {
-                    let _ = fs::remove_file(&pack_path);
+                    remove_pack_download(&pack_path);
                 }
                 println!("{}", serde_json::to_string_pretty(&result?)?);
             }
@@ -1949,19 +1949,44 @@ fn fetch_pack(from: &str) -> Result<(PathBuf, bool)> {
     if !from.starts_with("https://") {
         anyhow::bail!("only https:// URLs are accepted for intel updates");
     }
-    let tmp = std::env::temp_dir().join(format!("usn_intel_{}.usnpack", std::process::id()));
+    let tmp = pack_download_path()?;
     let status = std::process::Command::new("curl")
         .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"])
         .args(["--max-filesize", "67108864", "--max-time", "180", "-o"])
         .arg(&tmp)
         .arg(from)
         .status()
-        .map_err(|e| anyhow::anyhow!("could not run curl ({e}); download the pack yourself and pass --from <file>"))?;
+        .map_err(|e| {
+            remove_pack_download(&tmp);
+            anyhow::anyhow!("could not run curl ({e}); download the pack yourself and pass --from <file>")
+        })?;
     if !status.success() {
-        let _ = fs::remove_file(&tmp);
+        remove_pack_download(&tmp);
         anyhow::bail!("download failed ({status}) from {from}");
     }
     Ok((tmp, true))
+}
+
+/// Where a downloaded pack is written: inside a new directory with a random name, private to
+/// this user (0700 on unix). `create` fails if the name exists, so a planted directory or
+/// symlink cannot redirect the download. The caller removes the directory afterwards.
+fn pack_download_path() -> Result<PathBuf> {
+    let dir = std::env::temp_dir().join(format!("usn_intel_{:032x}", rand::random::<u128>()));
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir)?;
+    Ok(dir.join("pack.usnpack"))
+}
+
+/// Remove the private directory [`pack_download_path`] made for a downloaded pack.
+fn remove_pack_download(pack: &std::path::Path) {
+    if let Some(dir) = pack.parent() {
+        let _ = fs::remove_dir_all(dir);
+    }
 }
 
 /// `usn check`: assess each file, print one JSON report, return the worst exit code.
@@ -2519,6 +2544,23 @@ fn run_full_bench() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_download_path_is_in_a_fresh_private_dir() {
+        let a = pack_download_path().unwrap();
+        let b = pack_download_path().unwrap();
+        let (da, db) = (a.parent().unwrap().to_path_buf(), b.parent().unwrap().to_path_buf());
+        assert_ne!(da, db, "two downloads share a directory");
+        assert_ne!(da, std::env::temp_dir(), "download goes straight into the shared temp dir");
+        assert!(da.is_dir() && !a.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&da).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        let _ = fs::remove_dir_all(&da);
+        let _ = fs::remove_dir_all(&db);
+    }
 
     #[test]
     fn builtin_intel_key_is_the_published_key() {
