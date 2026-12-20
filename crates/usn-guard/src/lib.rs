@@ -135,6 +135,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
 
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(unix)]
 extern "C" fn request_stop(_sig: libc::c_int) {
     STOP_REQUESTED.store(true, Ordering::SeqCst);
 }
