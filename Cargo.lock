@@ -1440,6 +1440,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "usn-ca"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "chrono",
+ "clap",
+ "serde",
+ "serde_json",
+ "usn-crypto",
+ "usn-sbk",
+ "walkdir",
+]
+
+[[package]]
 name = "usn-cli"
 version = "0.3.0"
 dependencies = [
@@ -1524,6 +1539,14 @@ dependencies = [
  "serde_json",
  "thiserror",
  "usn-crypto",
+]
+
+[[package]]
+name = "usn-ffi"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "usn-sbk",
 ]
 
 [[package]]

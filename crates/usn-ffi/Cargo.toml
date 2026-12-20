@@ -1,0 +1,14 @@
+[package]
+name = "usn-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C ABI for the Usulnyuk agent firewall and file scanner (JSON in, JSON out)"
+
+[lib]
+name = "usulnyuk"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[dependencies]
+serde_json.workspace = true
+usn-sbk.workspace = true
