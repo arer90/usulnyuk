@@ -7,6 +7,11 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 
 ## [Unreleased]
 
+### Fixed
+- The hosted endpoint's package lookup listed an advisory twice when the engine knew it from both
+  its built-in list and the intel pack (for example CVE-2025-32434 for torch 2.5.1). Each
+  advisory id is now reported once.
+
 ### Changed
 - The hosted endpoint (`usulnyuk-usn-cli.vercel.app`, used by the Claude and ChatGPT connectors)
   is now a threat-intel lookup service instead of a demo on built-in samples. Its tools check a

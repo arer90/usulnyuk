@@ -180,6 +180,8 @@ test("end-to-end: lookups run the real engine against a feed", { skip: !process.
   const osv = join(dir, "osv.json");
   writeFileSync(osv, JSON.stringify([
     { cve_id: "CVE-2024-1111", ecosystem: "python", package: "jinja2", affected_prefix: "osv:>=0,<3.1.3", severity: "MEDIUM", summary: "Template sandbox escape", remediation: "Upgrade to 3.1.3" },
+    // The engine also knows this advisory from its built-in list; a lookup must report it once.
+    { cve_id: "CVE-2025-32434", ecosystem: "python", package: "torch", affected_prefix: "2.5.", severity: "CRITICAL", summary: "torch.load() RCE", remediation: "Upgrade torch >= 2.6.0" },
     { cve_id: "GHSA-test-npm", ecosystem: "npm", package: "lodash", affected_prefix: "osv:>=0,<4.17.21", severity: "HIGH", summary: "Prototype pollution", remediation: "Upgrade to 4.17.21" },
     { cve_id: "RUSTSEC-2099-0001", ecosystem: "cargo", package: "smallvec", affected_prefix: "osv:>=0.1.0,<0.1.5", severity: "HIGH", summary: "Buffer overflow", remediation: "Upgrade to 0.1.5" },
   ]));
@@ -192,6 +194,7 @@ test("end-to-end: lookups run the real engine against a feed", { skip: !process.
   const ids = async (args) => toolResult(await toolCall("usn_vuln_lookup", args)).advisories.map((a) => a.id);
   assert.deepEqual(await ids({ ecosystem: "PyPI", package: "Jinja2", version: "3.1.2" }), ["CVE-2024-1111"]);
   assert.deepEqual(await ids({ ecosystem: "PyPI", package: "jinja2", version: "3.1.3" }), []);
+  assert.deepEqual(await ids({ ecosystem: "PyPI", package: "torch", version: "2.5.1" }), ["CVE-2025-32434"]);
   assert.deepEqual(await ids({ ecosystem: "npm", package: "lodash", version: "4.17.20" }), ["GHSA-test-npm"]);
   assert.deepEqual(await ids({ ecosystem: "crates.io", package: "smallvec", version: "0.1.4" }), ["RUSTSEC-2099-0001"]);
 

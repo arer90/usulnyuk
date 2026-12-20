@@ -145,7 +145,9 @@ async function vulnLookup(args) {
     const report = JSON.parse(await runUsn(cmd));
     const advisories = (report.findings || [])
       .filter((f) => String(f.category || "").startsWith("dependency-cve:"))
-      .map(({ category, target, ...rest }) => rest);
+      .map(({ category, target, ...rest }) => rest)
+      // The engine reports an advisory it also knows from its built-in list twice; keep the first.
+      .filter((a, i, all) => all.findIndex((b) => b.id === a.id) === i);
     return { ecosystem: q.ecosystem, package: q.pkg, version: q.version, advisories, feed };
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
