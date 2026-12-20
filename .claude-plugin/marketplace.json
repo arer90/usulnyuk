@@ -10,7 +10,7 @@
       "name": "usulnyuk",
       "source": "./integrations/claude/plugin",
       "description": "Agent firewall hook checked before each tool call, read-only MCP server, scans, OSV dependency audit, YARA validator, privacy scrubber and red-team drills. Needs the usn binary from the GitHub release.",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "category": "security"
     }
   ]

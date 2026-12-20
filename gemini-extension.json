@@ -1,6 +1,6 @@
 {
   "name": "usulnyuk-security",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Local Rust security engine (single 4-5 MB binary): SBK agent firewall, antivirus with reversible quarantine, malicious AI-model detection, OSV dependency audit with signed daily threat intel; HWN canaries, ransomware freeze and a 12-scenario red-team drill.",
   "mcpServers": {
     "usulnyuk": {

@@ -1515,7 +1515,7 @@ dependencies = [
 
 [[package]]
 name = "usn-backup"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1531,7 +1531,7 @@ dependencies = [
 
 [[package]]
 name = "usn-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1560,7 +1560,7 @@ dependencies = [
 
 [[package]]
 name = "usn-crypto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1583,7 +1583,7 @@ dependencies = [
 
 [[package]]
 name = "usn-dashboard"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "usn-db"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "usn-ffi"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde_json",
  "usn-sbk",
@@ -1626,7 +1626,7 @@ dependencies = [
 
 [[package]]
 name = "usn-governor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "sysinfo",
@@ -1635,7 +1635,7 @@ dependencies = [
 
 [[package]]
 name = "usn-guard"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1655,7 +1655,7 @@ dependencies = [
 
 [[package]]
 name = "usn-hwn"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1678,7 +1678,7 @@ dependencies = [
 
 [[package]]
 name = "usn-intel"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1695,7 +1695,7 @@ dependencies = [
 
 [[package]]
 name = "usn-lowlevel"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libc",
  "serde",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "usn-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1726,7 +1726,7 @@ dependencies = [
 
 [[package]]
 name = "usn-mobile"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1737,7 +1737,7 @@ dependencies = [
 
 [[package]]
 name = "usn-privacy"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rand",
  "regex",
@@ -1748,7 +1748,7 @@ dependencies = [
 
 [[package]]
 name = "usn-sbk"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1771,7 +1771,7 @@ dependencies = [
 
 [[package]]
 name = "usn-selfprotect"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "usn-storage"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1800,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "usn-vuln"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "regex",

@@ -7,6 +7,8 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
 ### Added
 - The repository is a Claude Code plugin marketplace: `/plugin marketplace add arer90/usulnyuk`
   then `/plugin install usulnyuk@usulnyuk` installs the full plugin (firewall hook, MCP server,
@@ -148,7 +150,8 @@ No release notes were written for this version; see the
 
 First public release.
 
-[Unreleased]: https://github.com/arer90/usulnyuk/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/arer90/usulnyuk/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/arer90/usulnyuk/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/arer90/usulnyuk/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/arer90/usulnyuk/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/arer90/usulnyuk/compare/v0.1.0...v0.1.1
