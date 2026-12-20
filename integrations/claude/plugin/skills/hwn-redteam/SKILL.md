@@ -9,10 +9,10 @@ The drill attacks Usulnyuk's own SBK and HWN controls inside a sandbox, with no 
 
 ## Workflow
 
-1. **Run it locally** (the read-only plugin connection does not expose it): `usn hwn redteam run --category <category> --json`, where `<category>` is
+1. **Run it locally**: `usn hwn redteam run --category <category> --json`, where `<category>` is
    - `all` — all 12 scenarios
    - `mitre` — MITRE ATT&CK malware, persistence and ransomware
    - `owasp-ai` — OWASP Agentic AI prompt injection, tool abuse and exfiltration
    - `resilience` — self-defense, tamper recovery and deception
 2. **Report the scorecard** in a compact Markdown table: passed versus failed, and which SBK or HWN control stopped each attack.
-3. **Follow up on failures** with concrete hardening for the user's setup (for example `usn setup-ai` for agent hooks, `usn intel update` for current rules, `usn guard` for real-time watching).
+3. **Follow up on failures** with concrete hardening for the user's setup (for example `usn intel update` for current rules, `usn guard` for real-time watching, and the pre-execution hook described in the project README).

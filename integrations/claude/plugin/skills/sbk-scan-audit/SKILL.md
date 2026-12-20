@@ -11,13 +11,13 @@ All checks run locally in the `usn` binary. Reports describe files and packages;
 
 1. **Keep the intel feed current** (run on the user's machine, daily is fine):
    `usn intel update` downloads the signed pack and verifies it against the publisher key built into `usn`, then checks its expiry and that it is newer than the last one applied. It writes `~/.usulnyuk/intel/usulnyuk.db` (malware hashes and OSV advisories for PyPI, npm and crates.io) and `~/.usulnyuk/intel/rules/`.
-2. **Dependency vulnerabilities — `usn_vuln_audit`**
-   - Call `usn_vuln_audit` with the project `path`. It reads `requirements.txt` (only `==` pins), `package-lock.json` and `Cargo.lock`, and matches the OSV version ranges from the applied feed, plus permissions, SSH settings and, with `check_ports`, exposed local AI/server ports.
+2. **Dependency vulnerabilities — `usn vuln audit <path>`**
+   - It reads `requirements.txt` (only `==` pins), `package-lock.json` and `Cargo.lock`, and matches the OSV version ranges from the applied feed, plus permissions, SSH settings and, with `--check-ports`, exposed local AI/server ports.
    - Report each finding with its id (CVE, GHSA, RUSTSEC), package and version, severity and the fixed version from `remediation`. Without an applied feed only a small built-in list is checked; say so and suggest `usn intel update`.
-   - `usn_db_search_cve` searches advisories by package, id or keyword (`db_path`: the feed DB above).
-3. **Malware and model scan — `usn_sbk_scan`**
-   - Call `usn_sbk_scan` with a directory `path`: built-in YARA rules, webshells, miners, prompt-injection files and malicious pickle / PyTorch model files (including model files over 16 MiB, which are hashed and pickle-checked in a stream).
-   - To use the intel feed's hashes and rules, have the user run `usn sbk scan <dir> --db ~/.usulnyuk/intel/usulnyuk.db --yara-dir ~/.usulnyuk/intel/rules`.
+   - `usn db search-cve --path ~/.usulnyuk/intel/usulnyuk.db <query>` searches advisories by package, id or keyword.
+3. **Malware and model scan — `usn sbk scan <dir>`**
+   - Built-in YARA rules, webshells, miners, prompt-injection files and malicious pickle / PyTorch model files (including model files over 16 MiB, which are hashed and pickle-checked in a stream).
+   - To use the intel feed's hashes and rules: `usn sbk scan <dir> --db ~/.usulnyuk/intel/usulnyuk.db --yara-dir ~/.usulnyuk/intel/rules`.
 4. **Downloaded or untrusted files**: `usn check <file-or-folder>` looks for disguised executables, risky delivery types and Mark-of-the-Web origin plus hashes and rules. Exit code 0 allow, 1 warn, 2 quarantine-level.
 5. **Quarantine is reversible**: `usn sbk scan <dir> --quarantine <vault>` or `usn check --quarantine` move threats into an encrypted vault; `usn sbk list-quarantine --vault <vault>` lists them and `usn sbk rollback --vault <vault> --id <id>` restores one. Never suggest deleting a detection outright.
 6. **Host compromise assessment**: not part of `usn`. It belongs to the separate standalone Usulnyuk AV app (`usn-ca`), not to this AI-agent toolkit.
