@@ -374,7 +374,7 @@ pub fn run_profile(opts: LaunchOptions) -> anyhow::Result<LaunchReport> {
             quarantine_dir: None,
             duration: opts.duration_secs.map(Duration::from_secs),
         })?;
-        guard_incidents_recorded = summary.incidents.len();
+        guard_incidents_recorded = summary.incidents_total;
     }
 
     Ok(LaunchReport {

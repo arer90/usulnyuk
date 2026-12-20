@@ -17,7 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime};
 use usn_db::UsnDatabase;
 use usn_governor::WorkloadGovernor;
@@ -57,7 +58,7 @@ pub struct GuardConfig {
     pub alert_webhook: Option<webhook::WebhookConfig>,
     pub deny_debugger_attach: bool,
     /// Where `Enforce` mode moves high-confidence threats (encrypted, 1-click rollback).
-    /// Default: `<watch_dir>/.usn_quarantine`.
+    /// Default: `$USN_HOME/quarantine` (outside the watched tree), else `<watch_dir>/.usn_quarantine`.
     #[serde(default)]
     pub quarantine_dir: Option<PathBuf>,
     /// Optional finite duration (None = run indefinitely as a server daemon).
@@ -81,7 +82,50 @@ pub struct GuardRunSummary {
     pub self_hardened: bool,
     pub self_heals_performed: usize,
     pub fs_events_processed: usize,
+    /// The most recent incidents (at most 1000); `incidents_total` counts all of this run.
     pub incidents: Vec<GuardIncident>,
+    #[serde(default)]
+    pub incidents_total: usize,
+}
+
+/// Most recent incidents kept in memory; older ones stay in the NDJSON log and the DB.
+const MAX_KEPT_INCIDENTS: usize = 1000;
+/// Filesystem events queued between the watcher thread and the guard loop. When the queue is
+/// full, events are dropped and the guard rescans instead of growing without bound.
+const EVENT_QUEUE_CAP: usize = 4096;
+/// Repeat events for one path within this window are coalesced into one scan.
+const DEBOUNCE: Duration = Duration::from_millis(500);
+/// A path written without pause is still rescanned at least this often.
+const DEBOUNCE_MAX_WAIT: Duration = Duration::from_secs(2);
+/// On (re)start and rescan, files modified within this window are scanned once, so a file
+/// written while no watch was active is still judged.
+const RESYNC_RECENT: Duration = Duration::from_secs(3600);
+/// Upper bound on directory entries visited by one resync walk.
+const RESYNC_MAX_ENTRIES: usize = 50_000;
+
+/// Recorded incidents: the most recent [`MAX_KEPT_INCIDENTS`] plus a running total.
+#[derive(Debug, Default)]
+struct Incidents {
+    recent: Vec<GuardIncident>,
+    total: usize,
+}
+
+impl Incidents {
+    fn push(&mut self, inc: GuardIncident) {
+        self.total += 1;
+        self.recent.push(inc);
+        if self.recent.len() > MAX_KEPT_INCIDENTS {
+            let excess = self.recent.len() - MAX_KEPT_INCIDENTS;
+            self.recent.drain(..excess);
+        }
+    }
+}
+
+impl std::ops::Deref for Incidents {
+    type Target = Vec<GuardIncident>;
+    fn deref(&self) -> &Vec<GuardIncident> {
+        &self.recent
+    }
 }
 
 /// Start the real-time Usulnyuk Guardian daemon.
@@ -90,11 +134,12 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
     let harden = harden_process_memory(cfg.deny_debugger_attach)?;
     let _prio = apply_low_interference_priority(10);
     let mut self_heals_performed = 0usize;
-    let mut incidents = Vec::new();
-    let db_conn = cfg
-        .db_path
-        .as_deref()
-        .and_then(|p| UsnDatabase::open(p).ok());
+    let mut incidents = Incidents::default();
+    let db_conn = cfg.db_path.as_deref().and_then(|p| {
+        // Created owner-only before SQLite opens it; its WAL/SHM files inherit the mode.
+        let _ = open_private_append(p);
+        UsnDatabase::open(p).ok()
+    });
 
     if let (Some(target), Some(anchor)) = (&cfg.self_target_file, &cfg.self_anchor_dir) {
         if let Ok(outcome) = verify_and_self_heal_from_anchor(target, anchor) {
@@ -121,17 +166,22 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
     fs::create_dir_all(&cfg.watch_dir)?;
     let mut dynamic_trap_names: HashSet<String> = HashSet::new();
     if cfg.deploy_hwn_traps {
-        let manifest = usn_hwn::deploy_traps_registered(&cfg.watch_dir)?;
-        for t in manifest.traps {
-            if let Some(name) = Path::new(&t.path).file_name().and_then(|s| s.to_str()) {
-                dynamic_trap_names.insert(name.to_string());
-            }
-        }
+        // Reuse the traps of an earlier run; deploy only when none are there.
+        dynamic_trap_names = trap_names(&usn_hwn::ensure_traps_registered(&cfg.watch_dir)?);
     }
 
-    // Set up OS-native real-time filesystem watcher
-    let (tx, rx) = mpsc::channel::<notify::Result<Event>>();
-    let mut watcher = RecommendedWatcher::new(tx, Config::default())?;
+    // Set up OS-native real-time filesystem watcher (bounded queue; overflow triggers a rescan)
+    let (tx, rx) = mpsc::sync_channel::<notify::Result<Event>>(EVENT_QUEUE_CAP);
+    let overflowed = Arc::new(AtomicBool::new(false));
+    let overflow_flag = Arc::clone(&overflowed);
+    let mut watcher = RecommendedWatcher::new(
+        move |res| {
+            if let Err(mpsc::TrySendError::Full(_)) = tx.try_send(res) {
+                overflow_flag.store(true, Ordering::Relaxed);
+            }
+        },
+        Config::default(),
+    )?;
     watcher.watch(&cfg.watch_dir, RecursiveMode::Recursive)?;
 
     let scanner = SbkScanner::new();
@@ -143,54 +193,115 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
     let mut sweep_interval = Duration::from_secs(5);
     let mut fs_events_processed = 0usize;
     let mut large_seen = LargeSeen::new();
+    let mut debounce = Debounce::default();
+    let mut alerted_traps: HashSet<String> = HashSet::new();
+    let mut alerted_procs: HashSet<String> = HashSet::new();
+    let mut watch_errors: HashSet<String> = HashSet::new();
+    let mut root_missing = false;
+
+    // The watcher is live: judge what is already there, so a file written before it started
+    // (or while the guard was down) is not missed, and check the traps right away.
+    let mut needs_resync = true;
 
     loop {
         if let Some(limit) = cfg.duration {
             if started.elapsed() >= limit {
                 // Final trap verification sweep before graceful exit so coalesced OS events never slip past
                 if cfg.deploy_hwn_traps {
-                    if let Ok(alerts) = verify_traps(&cfg.watch_dir) {
-                        for a in alerts {
-                            record_incident(
-                                &cfg.incident_log,
-                                db_conn.as_ref(),
-                                cfg.alert_webhook.as_ref(),
-                                &mut incidents,
-                                GuardIncident {
-                                    timestamp: a.detected_at,
-                                    engine: "HWN".into(),
-                                    severity: "CRITICAL".into(),
-                                    code: "HWN_CANARY_TRIPPED".into(),
-                                    target: a.path,
-                                    detail: format!("{} ({})", a.status, a.watermark),
-                                },
-                            );
-                        }
-                    }
+                    record_trap_sweep(&cfg, db_conn.as_ref(), &mut alerted_traps, &mut incidents);
                 }
                 break;
             }
+        }
+
+        if needs_resync && !root_missing {
+            needs_resync = false;
+            resync(&cfg, db_conn.as_ref(), &dynamic_trap_names, &scanner, &mut incidents, &mut large_seen, &mut alerted_traps);
         }
 
         // Event-driven wait (zero busy-spin): wakes immediately on OS kqueue/inotify event
         match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(Ok(event)) => {
                 fs_events_processed += 1;
+                if event.need_rescan() {
+                    needs_resync = true;
+                }
+                let now = Instant::now();
                 for path in event.paths {
-                    handle_fs_event(
-                        &cfg,
-                        db_conn.as_ref(),
-                        &dynamic_trap_names,
-                        &path,
-                        &scanner,
-                        &mut ransom_detector,
-                        &mut incidents,
-                        &mut large_seen,
-                    );
+                    let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+                    // Canary hits are never delayed; other paths are debounced.
+                    if is_canary_name(fname, &dynamic_trap_names) || debounce.admit(&path, now) {
+                        handle_fs_event(
+                            &cfg,
+                            db_conn.as_ref(),
+                            &dynamic_trap_names,
+                            &path,
+                            &scanner,
+                            &mut ransom_detector,
+                            &mut incidents,
+                            &mut large_seen,
+                        );
+                    }
                 }
             }
-            Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(Err(e)) => {
+                if let Some(inc) = watch_error_incident(&e, &cfg.watch_dir, &mut watch_errors) {
+                    record_incident(&cfg.incident_log, db_conn.as_ref(), cfg.alert_webhook.as_ref(), &mut incidents, inc);
+                    // Events may have been lost with the error.
+                    needs_resync = true;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+
+        for path in debounce.due(Instant::now()) {
+            handle_fs_event(
+                &cfg,
+                db_conn.as_ref(),
+                &dynamic_trap_names,
+                &path,
+                &scanner,
+                &mut ransom_detector,
+                &mut incidents,
+                &mut large_seen,
+            );
+        }
+        if overflowed.swap(false, Ordering::Relaxed) {
+            needs_resync = true;
+        }
+
+        // The watched root can vanish (deleted, unmounted). Report it once and retry the watch
+        // until the directory is back, then restore the traps and rescan.
+        if !cfg.watch_dir.is_dir() {
+            if !root_missing {
+                root_missing = true;
+                record_incident(
+                    &cfg.incident_log,
+                    db_conn.as_ref(),
+                    cfg.alert_webhook.as_ref(),
+                    &mut incidents,
+                    GuardIncident {
+                        timestamp: Utc::now(),
+                        engine: "GUARD".into(),
+                        severity: "HIGH".into(),
+                        code: "GUARD_WATCH_ROOT_MISSING".into(),
+                        target: cfg.watch_dir.display().to_string(),
+                        detail: "watched directory disappeared; watching resumes when it is back".into(),
+                    },
+                );
+            }
+        } else if root_missing {
+            if cfg.deploy_hwn_traps {
+                if let Ok(m) = usn_hwn::ensure_traps_registered(&cfg.watch_dir) {
+                    dynamic_trap_names = trap_names(&m);
+                }
+            }
+            let _ = watcher.unwatch(&cfg.watch_dir);
+            if watcher.watch(&cfg.watch_dir, RecursiveMode::Recursive).is_ok() {
+                root_missing = false;
+                needs_resync = true;
+            }
         }
 
         // Only evaluate governor & periodic sweeps when sweep_interval elapses (keeps idle CPU < 1%!)
@@ -228,45 +339,13 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
                 }
             }
 
-            // 2. Verify HWN canaries
+            // 2. Verify HWN canaries (each tripped trap is reported once, not every sweep)
             if cfg.deploy_hwn_traps {
-                if let Ok(alerts) = verify_traps(&cfg.watch_dir) {
-                    for a in alerts {
-                        record_incident(
-                            &cfg.incident_log,
-                            db_conn.as_ref(),
-                            cfg.alert_webhook.as_ref(),
-                            &mut incidents,
-                            GuardIncident {
-                                timestamp: a.detected_at,
-                                engine: "HWN".into(),
-                                severity: "CRITICAL".into(),
-                                code: "HWN_CANARY_TRIPPED".into(),
-                                target: a.path,
-                                detail: format!("{} ({})", a.status, a.watermark),
-                            },
-                        );
-                    }
-                }
+                record_trap_sweep(&cfg, db_conn.as_ref(), &mut alerted_traps, &mut incidents);
             }
 
-            // 3. SBK process behavioral invariants (webshell -> shell, /tmp exec)
-            for det in audit_running_processes() {
-                record_incident(
-                    &cfg.incident_log,
-                    db_conn.as_ref(),
-                    cfg.alert_webhook.as_ref(),
-                    &mut incidents,
-                    GuardIncident {
-                        timestamp: Utc::now(),
-                        engine: "SBK".into(),
-                        severity: format!("{:?}", det.level).to_uppercase(),
-                        code: det.rule_id,
-                        target: det.target,
-                        detail: det.detail,
-                    },
-                );
-            }
+            // 3. SBK process behavioral invariants (webshell -> shell, /tmp exec), once per process
+            record_process_findings(&cfg, db_conn.as_ref(), audit_running_processes(), &mut alerted_procs, &mut incidents);
         }
     }
 
@@ -276,8 +355,228 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
         self_hardened: harden.core_dumps_disabled,
         self_heals_performed,
         fs_events_processed,
-        incidents,
+        incidents_total: incidents.total,
+        incidents: incidents.recent,
     })
+}
+
+fn trap_names(manifest: &usn_hwn::TrapManifest) -> HashSet<String> {
+    manifest
+        .traps
+        .iter()
+        .filter_map(|t| Path::new(&t.path).file_name().and_then(|s| s.to_str()).map(str::to_string))
+        .collect()
+}
+
+/// Decoy names: deployed traps plus the fixed canary names.
+fn is_canary_name(fname: &str, dynamic_trap_names: &HashSet<String>) -> bool {
+    dynamic_trap_names.contains(fname)
+        || fname.contains("USN_CANARY")
+        || fname == ".env.prod.backup"
+        || fname == "id_ed25519_prod_recovery.key"
+        || fname == "zzz_ARCHIVE_BACKUP_FINAL.sql"
+}
+
+/// Enforce-mode vault: `quarantine_dir`, else `$USN_HOME/quarantine`, outside the watched tree
+/// (which may be web-served); `<watch_dir>/.usn_quarantine` only when no home is known.
+fn quarantine_dir(cfg: &GuardConfig) -> PathBuf {
+    cfg.quarantine_dir
+        .clone()
+        .or_else(|| usn_sbk::tripwire::usn_home().map(|h| h.join("quarantine")))
+        .unwrap_or_else(|| cfg.watch_dir.join(".usn_quarantine"))
+}
+
+/// Open `path` for appending, creating it owner-only (0600 on Unix) if it does not exist.
+fn open_private_append(path: &Path) -> std::io::Result<fs::File> {
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+/// Leading- and trailing-edge debounce per path. The first event for a path is handled at once;
+/// repeats within [`DEBOUNCE`] are parked and handled once the path has been quiet for
+/// [`DEBOUNCE`], or has waited [`DEBOUNCE_MAX_WAIT`], so the last write is never dropped.
+#[derive(Default)]
+struct Debounce {
+    last_handled: HashMap<PathBuf, Instant>,
+    /// Parked path -> (first parked, last event).
+    parked: HashMap<PathBuf, (Instant, Instant)>,
+}
+
+impl Debounce {
+    /// True when the event should be handled now; false when it was parked.
+    fn admit(&mut self, path: &Path, now: Instant) -> bool {
+        let recent = self.last_handled.get(path).is_some_and(|t| now.duration_since(*t) < DEBOUNCE);
+        if recent || self.parked.contains_key(path) {
+            self.parked.entry(path.to_path_buf()).or_insert((now, now)).1 = now;
+            return false;
+        }
+        self.last_handled.insert(path.to_path_buf(), now);
+        true
+    }
+
+    /// Parked paths whose scan is due now.
+    fn due(&mut self, now: Instant) -> Vec<PathBuf> {
+        let due: Vec<PathBuf> = self
+            .parked
+            .iter()
+            .filter(|(_, (first, last))| now.duration_since(*last) >= DEBOUNCE || now.duration_since(*first) >= DEBOUNCE_MAX_WAIT)
+            .map(|(p, _)| p.clone())
+            .collect();
+        for p in &due {
+            self.parked.remove(p);
+            self.last_handled.insert(p.clone(), now);
+        }
+        self.last_handled.retain(|_, t| now.duration_since(*t) < DEBOUNCE);
+        due
+    }
+}
+
+/// Incidents whose key was not alerting in the previous sweep. `alerted` becomes the set of
+/// keys alerting now, so a condition that clears and comes back is reported again.
+fn state_changes(current: Vec<(String, GuardIncident)>, alerted: &mut HashSet<String>) -> Vec<GuardIncident> {
+    let mut now_alerting = HashSet::new();
+    let mut fresh = Vec::new();
+    for (key, inc) in current {
+        if now_alerting.insert(key.clone()) && !alerted.contains(&key) {
+            fresh.push(inc);
+        }
+    }
+    *alerted = now_alerting;
+    fresh
+}
+
+/// Verify the traps and record each newly tripped one (keyed by path).
+fn record_trap_sweep(cfg: &GuardConfig, db: Option<&UsnDatabase>, alerted: &mut HashSet<String>, incidents: &mut Incidents) {
+    let Ok(alerts) = verify_traps(&cfg.watch_dir) else {
+        return;
+    };
+    let current = alerts
+        .into_iter()
+        .map(|a| {
+            let inc = GuardIncident {
+                timestamp: a.detected_at,
+                engine: "HWN".into(),
+                severity: "CRITICAL".into(),
+                code: "HWN_CANARY_TRIPPED".into(),
+                target: a.path.clone(),
+                detail: format!("{} ({})", a.status, a.watermark),
+            };
+            (a.path, inc)
+        })
+        .collect();
+    for inc in state_changes(current, alerted) {
+        record_incident(&cfg.incident_log, db, cfg.alert_webhook.as_ref(), incidents, inc);
+    }
+}
+
+/// Record process-audit findings once per (rule, pid); a pid that clears and reappears is new.
+fn record_process_findings(
+    cfg: &GuardConfig,
+    db: Option<&UsnDatabase>,
+    dets: Vec<usn_sbk::Detection>,
+    alerted: &mut HashSet<String>,
+    incidents: &mut Incidents,
+) {
+    let current = dets
+        .into_iter()
+        .map(|det| {
+            // Process targets start with `pid=<n>`.
+            let pid = det.target.split_whitespace().next().unwrap_or_default().to_string();
+            let key = format!("{}|{pid}", det.rule_id);
+            let inc = GuardIncident {
+                timestamp: Utc::now(),
+                engine: "SBK".into(),
+                severity: format!("{:?}", det.level).to_uppercase(),
+                code: det.rule_id,
+                target: det.target,
+                detail: det.detail,
+            };
+            (key, inc)
+        })
+        .collect();
+    for inc in state_changes(current, alerted) {
+        record_incident(&cfg.incident_log, db, cfg.alert_webhook.as_ref(), incidents, inc);
+    }
+}
+
+/// A watch error as an incident, once per distinct message.
+fn watch_error_incident(err: &notify::Error, watch_dir: &Path, seen: &mut HashSet<String>) -> Option<GuardIncident> {
+    let msg = err.to_string();
+    if seen.len() >= 256 {
+        seen.clear();
+    }
+    if !seen.insert(msg.clone()) {
+        return None;
+    }
+    let target = err.paths.first().unwrap_or(&watch_dir.to_path_buf()).display().to_string();
+    Some(GuardIncident {
+        timestamp: Utc::now(),
+        engine: "GUARD".into(),
+        severity: "HIGH".into(),
+        code: "GUARD_WATCH_ERROR".into(),
+        target,
+        detail: format!("filesystem watch error, events may have been missed (rescanning): {msg}"),
+    })
+}
+
+/// Regular files under `root` modified at or after `since`, without following symlinks or
+/// entering the quarantine vault, visiting at most [`RESYNC_MAX_ENTRIES`] entries.
+fn recent_files(root: &Path, quarantine: &Path, since: SystemTime) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    let mut visited = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        for entry in rd.flatten() {
+            visited += 1;
+            if visited > RESYNC_MAX_ENTRIES {
+                return out;
+            }
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if entry.file_name() != ".usn_quarantine" && path != quarantine {
+                    stack.push(path);
+                }
+            } else if ft.is_file() && entry.metadata().ok().and_then(|m| m.modified().ok()).is_some_and(|t| t >= since) {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+/// Scan recently modified files once and verify the traps: run at start, after a rescan
+/// notice or queue overflow, and when the watched root comes back.
+fn resync(
+    cfg: &GuardConfig,
+    db: Option<&UsnDatabase>,
+    dynamic_trap_names: &HashSet<String>,
+    scanner: &SbkScanner,
+    incidents: &mut Incidents,
+    large_seen: &mut LargeSeen,
+    alerted_traps: &mut HashSet<String>,
+) {
+    let since = SystemTime::now().checked_sub(RESYNC_RECENT).unwrap_or(SystemTime::UNIX_EPOCH);
+    // Existing files are not a burst of fresh writes: keep them away from the burst detector.
+    let mut no_burst = RansomwareDetector::new(Duration::from_secs(2), usize::MAX, 7.35);
+    for path in recent_files(&cfg.watch_dir, &quarantine_dir(cfg), since) {
+        let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        // Traps are checked against their manifest below, not reported as live hits.
+        if is_canary_name(fname, dynamic_trap_names) {
+            continue;
+        }
+        handle_fs_event(cfg, db, dynamic_trap_names, &path, scanner, &mut no_burst, incidents, large_seen);
+    }
+    if cfg.deploy_hwn_traps {
+        record_trap_sweep(cfg, db, alerted_traps, incidents);
+    }
 }
 
 /// Size and modification time of each large file already judged, so repeated events for an
@@ -325,7 +624,7 @@ fn handle_fs_event(
     path: &Path,
     scanner: &SbkScanner,
     ransom_detector: &mut RansomwareDetector,
-    incidents: &mut Vec<GuardIncident>,
+    incidents: &mut Incidents,
     large_seen: &mut LargeSeen,
 ) {
     let fname = path
@@ -337,19 +636,14 @@ fn handle_fs_event(
     if fname == ".usn_hwn_traps.json"
         || fname.ends_with(".usn.fec")
         || path.components().any(|c| c.as_os_str() == ".usn_quarantine")
-        || cfg.quarantine_dir.as_ref().is_some_and(|q| path.starts_with(q))
+        || path.starts_with(quarantine_dir(cfg))
         || [".crdownload", ".part", ".partial", ".download", ".tmp"].iter().any(|s| fname.ends_with(s))
     {
         return;
     }
 
     // Immediate HWN Canary check on touched decoy files (supports CSPRNG randomized stealth traps!)
-    if dynamic_trap_names.contains(fname)
-        || fname.contains("USN_CANARY")
-        || fname == ".env.prod.backup"
-        || fname == "id_ed25519_prod_recovery.key"
-        || fname == "zzz_ARCHIVE_BACKUP_FINAL.sql"
-    {
+    if is_canary_name(fname, dynamic_trap_names) {
         record_incident(
             &cfg.incident_log,
             db,
@@ -418,7 +712,7 @@ fn handle_fs_event(
     dets.extend(usn_sbk::download::assess_bytes(path, &bytes[..bytes.len().min(SCAN_CAP)], usn_sbk::download::read_origin(path)).detections);
     let must_isolate = dets.iter().any(|d| matches!(d.level, usn_sbk::ThreatLevel::Critical | usn_sbk::ThreatLevel::High));
     if must_isolate && cfg.mode == GuardMode::Enforce {
-        let vault_dir = cfg.quarantine_dir.clone().unwrap_or_else(|| cfg.watch_dir.join(".usn_quarantine"));
+        let vault_dir = quarantine_dir(cfg);
         let reason = dets.iter().map(|d| d.rule_id.as_str()).collect::<Vec<_>>().join(",");
         let outcome = usn_sbk::QuarantineVault::open_with_local_key(&vault_dir, usn_crypto::CryptoTier::StandardAes)
             .and_then(|v| v.quarantine_file(path, &reason));
@@ -457,7 +751,7 @@ fn record_incident(
     log_path: &Option<PathBuf>,
     db: Option<&UsnDatabase>,
     alert_webhook: Option<&webhook::WebhookConfig>,
-    incidents: &mut Vec<GuardIncident>,
+    incidents: &mut Incidents,
     inc: GuardIncident,
 ) {
     // Deduplicate rapid repeated OS events for same (code, target) within same second
@@ -470,7 +764,7 @@ fn record_incident(
         }
     }
     if let Some(lp) = log_path {
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(lp) {
+        if let Ok(mut f) = open_private_append(lp) {
             if let Ok(line) = serde_json::to_string(&inc) {
                 let _ = writeln!(f, "{line}");
             }
@@ -608,7 +902,7 @@ mod tests {
         };
         let scanner = SbkScanner::new();
         let mut rd = RansomwareDetector::new(Duration::from_secs(2), 4, 7.35);
-        let mut incidents = Vec::new();
+        let mut incidents = Incidents::default();
         let traps = HashSet::new();
 
         // Harmless bytes shaped like a Windows program, named like a PDF invoice.
@@ -648,7 +942,7 @@ mod tests {
         };
         let scanner = SbkScanner::new();
         let mut rd = RansomwareDetector::new(Duration::from_secs(2), 4, 7.35);
-        let (mut incidents, traps, mut seen) = (Vec::new(), HashSet::new(), LargeSeen::new());
+        let (mut incidents, traps, mut seen) = (Incidents::default(), HashSet::new(), LargeSeen::new());
         let pad = vec![0u8; 17 * 1024 * 1024];
         let zip = usn_sbk::fixtures::stored_zip(&[("archive/data/0", &pad), ("archive/data.pkl", usn_sbk::fixtures::EVIL_PICKLE)]);
         let rce = |inc: &[GuardIncident]| inc.iter().filter(|i| i.code == "SBK-AI-MODEL-RCE-ZIP").count();
@@ -689,7 +983,7 @@ mod tests {
         };
         let scanner = SbkScanner::new();
         let mut rd = RansomwareDetector::new(Duration::from_secs(2), 4, 7.35);
-        let mut incidents = Vec::new();
+        let mut incidents = Incidents::default();
         let traps = HashSet::new();
         let high_ent: Vec<u8> = (0..65536).map(|i| ((i * 197 + 17) % 256) as u8).collect();
         for i in 0..4 {
@@ -700,5 +994,227 @@ mod tests {
         let burst = incidents.iter().find(|i| i.code == "HWN_RANSOMWARE_BURST").expect("burst detected");
         assert!(burst.detail.contains("not frozen"), "{}", burst.detail);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    fn quiet_cfg(watch_dir: &Path) -> GuardConfig {
+        GuardConfig {
+            watch_dir: watch_dir.to_path_buf(),
+            mode: GuardMode::Monitor,
+            deploy_hwn_traps: false,
+            self_anchor_dir: None,
+            self_target_file: None,
+            incident_log: None,
+            db_path: None,
+            alert_webhook: None,
+            deny_debugger_attach: false,
+            quarantine_dir: None,
+            duration: Some(Duration::ZERO),
+        }
+    }
+
+    fn test_base(tag: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!("usn_guard_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    #[test]
+    fn startup_sweep_sees_files_dropped_before_the_watcher_started() {
+        let base = test_base("startup");
+        let www = base.join("www");
+        fs::create_dir_all(www.join("uploads")).unwrap();
+        fs::write(
+            www.join("uploads/evil.php"),
+            usn_sbk::fixtures::php_webshell(usn_sbk::fixtures::PhpSample::EvalB64PostP),
+        )
+        .unwrap();
+        let mut cfg = quiet_cfg(&www);
+        cfg.duration = Some(Duration::from_millis(300));
+        let summary = run_guard(cfg).unwrap();
+        assert!(summary.incidents.iter().any(|i| i.code == "SBK-WEBSHELL-PHP"), "{:?}", summary.incidents);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn guard_rewatches_a_deleted_and_recreated_root() {
+        let base = test_base("rewatch");
+        let www = base.join("www");
+        fs::create_dir_all(&www).unwrap();
+        let mut cfg = quiet_cfg(&www);
+        cfg.duration = Some(Duration::from_millis(4000));
+        let w = www.clone();
+        let attacker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            fs::remove_dir_all(&w).unwrap();
+            std::thread::sleep(Duration::from_millis(700));
+            fs::create_dir_all(&w).unwrap();
+            std::thread::sleep(Duration::from_millis(700));
+            fs::write(
+                w.join("evil.php"),
+                usn_sbk::fixtures::php_webshell(usn_sbk::fixtures::PhpSample::EvalB64PostP),
+            )
+            .unwrap();
+        });
+        let summary = run_guard(cfg).unwrap();
+        attacker.join().unwrap();
+        let codes: Vec<&str> = summary.incidents.iter().map(|i| i.code.as_str()).collect();
+        assert!(codes.contains(&"GUARD_WATCH_ROOT_MISSING"), "{codes:?}");
+        assert!(codes.contains(&"SBK-WEBSHELL-PHP"), "{codes:?}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn incident_log_and_db_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = test_base("perms");
+        let www = base.join("www");
+        fs::create_dir_all(&www).unwrap();
+        let mut cfg = quiet_cfg(&www);
+        cfg.db_path = Some(base.join("guard.db"));
+        cfg.incident_log = Some(base.join("incidents.ndjson"));
+        fs::write(
+            www.join("evil.php"),
+            usn_sbk::fixtures::php_webshell(usn_sbk::fixtures::PhpSample::EvalB64PostP),
+        )
+        .unwrap();
+        cfg.duration = Some(Duration::from_millis(300));
+        run_guard(cfg).unwrap();
+        for f in ["guard.db", "incidents.ndjson"] {
+            let mode = fs::metadata(base.join(f)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{f}");
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn tripped_trap_is_reported_once_until_it_clears() {
+        let base = test_base("trapdedup");
+        let www = base.join("www");
+        let manifest = usn_hwn::ensure_traps(&www).unwrap();
+        let mut cfg = quiet_cfg(&www);
+        cfg.deploy_hwn_traps = true;
+        let (mut inc, mut alerted) = (Incidents::default(), HashSet::new());
+        let trips = |inc: &Incidents| inc.iter().filter(|i| i.code == "HWN_CANARY_TRIPPED").count();
+
+        record_trap_sweep(&cfg, None, &mut alerted, &mut inc);
+        assert_eq!(trips(&inc), 0);
+        let original = fs::read(&manifest.traps[0].path).unwrap();
+        fs::write(&manifest.traps[0].path, b"encrypted").unwrap();
+        for _ in 0..5 {
+            record_trap_sweep(&cfg, None, &mut alerted, &mut inc);
+        }
+        assert_eq!(trips(&inc), 1, "a tripped trap must not be re-recorded every sweep");
+        // Restored, then tripped again: a new state change.
+        fs::write(&manifest.traps[0].path, original).unwrap();
+        record_trap_sweep(&cfg, None, &mut alerted, &mut inc);
+        // Past record_incident's 500 ms same-target burst filter.
+        std::thread::sleep(ms(600));
+        fs::remove_file(&manifest.traps[0].path).unwrap();
+        record_trap_sweep(&cfg, None, &mut alerted, &mut inc);
+        assert_eq!(trips(&inc), 2);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn in_memory_incidents_are_bounded_but_counted() {
+        let mut inc = Incidents::default();
+        for i in 0..1500 {
+            record_incident(
+                &None,
+                None,
+                None,
+                &mut inc,
+                GuardIncident {
+                    timestamp: Utc::now(),
+                    engine: "HWN".into(),
+                    severity: "CRITICAL".into(),
+                    code: "X".into(),
+                    target: format!("t{i}"),
+                    detail: String::new(),
+                },
+            );
+        }
+        assert_eq!(inc.len(), MAX_KEPT_INCIDENTS);
+        assert_eq!(inc.total, 1500);
+        assert_eq!(inc.last().unwrap().target, "t1499");
+    }
+
+    #[test]
+    fn process_finding_is_reported_once_per_process() {
+        let base = test_base("procdedup");
+        let cfg = quiet_cfg(&base);
+        let det = |pid: u32| usn_sbk::Detection {
+            rule_id: "SBK-INV-TMPEXEC".into(),
+            category: "hacking:suspicious-exec".into(),
+            level: usn_sbk::ThreatLevel::High,
+            target: format!("pid={pid} (/tmp/miner)"),
+            detail: "tmp exec".into(),
+            blake3: None,
+        };
+        let (mut inc, mut alerted) = (Incidents::default(), HashSet::new());
+        for _ in 0..3 {
+            record_process_findings(&cfg, None, vec![det(42)], &mut alerted, &mut inc);
+        }
+        assert_eq!(inc.len(), 1);
+        record_process_findings(&cfg, None, vec![det(42), det(43)], &mut alerted, &mut inc);
+        assert_eq!(inc.len(), 2);
+        // pid 42 exits, then the pid is reused by a new offender.
+        record_process_findings(&cfg, None, vec![], &mut alerted, &mut inc);
+        record_process_findings(&cfg, None, vec![det(42)], &mut alerted, &mut inc);
+        assert_eq!(inc.len(), 3);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn repeated_writes_to_one_path_are_coalesced_without_losing_the_last() {
+        let mut d = Debounce::default();
+        let t0 = Instant::now();
+        let log = Path::new("/srv/www/app.log");
+        assert!(d.admit(log, t0), "first event is handled at once");
+        for i in 1..50 {
+            assert!(!d.admit(log, t0 + ms(i * 10)));
+        }
+        assert!(d.admit(Path::new("/srv/www/other.php"), t0 + ms(100)), "other paths are independent");
+        assert!(d.due(t0 + ms(600)).is_empty(), "last write 110 ms ago: still settling");
+        assert_eq!(d.due(t0 + ms(1000)), vec![log.to_path_buf()], "trailing scan after 500 ms quiet");
+        assert!(d.due(t0 + ms(1500)).is_empty());
+
+        // Written non-stop: rescanned every DEBOUNCE_MAX_WAIT, not on every event.
+        let t1 = t0 + ms(3000);
+        assert!(d.admit(log, t1));
+        let mut handled = 0;
+        for i in 1..=400u64 {
+            let now = t1 + ms(i * 10);
+            if d.admit(log, now) {
+                handled += 1;
+            }
+            handled += d.due(now).len();
+        }
+        assert!((1..=2).contains(&handled), "{handled} scans for 400 events in 4 s");
+    }
+
+    #[test]
+    fn watch_errors_become_one_incident_each() {
+        let mut seen = HashSet::new();
+        let root = Path::new("/srv/www");
+        let err = || notify::Error::generic("inotify watch limit reached");
+        let inc = watch_error_incident(&err(), root, &mut seen).expect("first error recorded");
+        assert_eq!(inc.code, "GUARD_WATCH_ERROR");
+        assert!(watch_error_incident(&err(), root, &mut seen).is_none());
+        assert!(watch_error_incident(&notify::Error::generic("other"), root, &mut seen).is_some());
+    }
+
+    #[test]
+    fn default_quarantine_is_outside_the_watched_tree() {
+        let cfg = quiet_cfg(Path::new("/var/www"));
+        if usn_sbk::tripwire::usn_home().is_some() {
+            assert!(!quarantine_dir(&cfg).starts_with("/var/www"), "{:?}", quarantine_dir(&cfg));
+        }
     }
 }

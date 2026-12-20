@@ -258,7 +258,7 @@ enum Commands {
         /// Optional run duration in seconds (omit for continuous daemon)
         #[arg(long)]
         duration_secs: Option<u64>,
-        /// Encrypted quarantine vault used by `--mode enforce` (default: <watch>/.usn_quarantine)
+        /// Encrypted quarantine vault used by `--mode enforce` (default: $USN_HOME/quarantine)
         #[arg(long)]
         quarantine_dir: Option<PathBuf>,
         /// Do not place HWN decoy files in the watched folder (recommended for Downloads)
