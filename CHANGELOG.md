@@ -8,6 +8,10 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 ## [Unreleased]
 
 ### Added
+- Releases attach `usulnyuk-mcp.mcpb`, one MCP bundle with the macOS, Linux and Windows binaries
+  (the manifest picks the right one and runs `usn mcp serve --scope readonly`), and a
+  `server.json` for the MCP Registry that points at it with its SHA-256. Before this, the registry
+  entry still named the hand-made v0.1.1 bundle.
 - `vuln audit` checks dependencies against the CVE advisories of the applied intel pack, not only
   the built-in list. Advisories can carry OSV version ranges (`osv:>=1.2.0,<1.4.3;=0.9.9`), compared
   as versions (3.1.10 is newer than 3.1.3; pre-releases sort before their release); PyPI names are
