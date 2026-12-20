@@ -1,7 +1,16 @@
 # Usulnyuk (`usn`) · 어슬녘
 
-Lightweight (one ~3.5 MB binary), self-defending, offline-first Rust antivirus and security engine built for **servers**, **developers**, **AI hosts**, and **everyday users**. Goals, engine roles and how performance is measured: [VISION.md](VISION.md). Changes per release: [CHANGELOG.md](CHANGELOG.md).  
+Local security for **AI agents and AI hosts**, in one Rust binary. It checks every tool call a coding agent makes before it runs (Claude Code, Codex, Antigravity, Gemini CLI, Cursor), serves read-only security tools over MCP, and scans the code, dependencies and model files those agents work with. Goals, engine roles and how performance is measured: [VISION.md](VISION.md). Changes per release: [CHANGELOG.md](CHANGELOG.md).
 Licensed under **Apache-2.0** — free for personal and commercial use.
+
+**Scope.** This repository is the AI-agent side of Usulnyuk:
+
+- **Agent firewall**: `usn setup-ai` installs a pre-execution hook (`usn hook …`) and the MCP server for the AI clients it finds; flagged tool calls ask for approval (Codex: deny).
+- **MCP server**: `usn mcp serve --scope readonly --privacy strict` gives agents scans, dependency audits, YARA validation, PII scrubbing and deception checks without changing the system.
+- **Plugins and skills**: the Claude plugin, Gemini extension and ChatGPT connector in [`integrations/`](integrations), attached to each release as zips.
+- **Threat intel**: `usn intel update` applies the signed daily pack (malware hashes, YARA rules, OSV advisories) that scans and audits use.
+
+The standalone desktop antivirus (one executable with a menu, and the `usn-ca` compromise assessment) is a separate project, **Usulnyuk AV**, built on the same engine crates. `usn` keeps its command-line scanning, quarantine and guard commands for AI hosts and servers.
 
 - **Single Binary**: ~3.3 MB (macOS) / ~4.0 MB (Windows) / ~4.8 MB (static Linux `musl`)
 - **Zero Bloat**: ~11–14 MB idle RAM, `0.0%` idle CPU, zero external DB or runtime servers
