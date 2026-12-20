@@ -2,7 +2,7 @@
   "name": "usulnyuk",
   "displayName": "Usulnyuk",
   "version": "0.3.0",
-  "description": "Ultra-light local Rust security toolkit: SBK agent firewall enforced before each tool call, YARA rule validator, PII scrubber, and HWN deception masking. Runs on your machine through the usn binary; no data leaves it.",
+  "description": "Local Rust security toolkit: SBK agent firewall enforced before each tool call, malware and AI-model scanning, OSV dependency audit with signed daily threat intel, YARA validator, PII scrubber and HWN deception. Runs on your machine through the usn binary; no data leaves it.",
   "author": {
     "name": "arer90",
     "url": "https://github.com/arer90/usulnyuk"

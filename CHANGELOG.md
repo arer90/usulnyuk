@@ -14,6 +14,13 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
   normalized (PEP 503). Older packs with version prefixes still match.
 
 ### Changed
+- Plugin skills and docs describe the current engine: firewall categories and hook coverage, a new
+  `sbk-scan-audit` skill (scans, OSV dependency audit, `usn intel update`, `usn check`, reversible
+  quarantine, `usn-ca`, `usn guard`), the supported YARA condition grammar, canary traps and the
+  red-team follow-up. The root `skills/` is the Claude plugin's copy (CI fails on drift), the Gemini
+  zip carries the universal skill as `GEMINI.md`, the demo server's `usn_local_setup` lists the
+  current local commands, and manifest descriptions no longer claim a 3 MB binary (releases are
+  3.6-5.3 MB).
 - Plugin zips are no longer tracked in the repository: each release attaches
   `usulnyuk-claude-plugin.zip`, `usulnyuk-chatgpt-plugin.zip` and `usulnyuk-gemini-extension.zip`,
   built from `integrations/` by `scripts/build_plugin_zips.py` and covered by `SHA256SUMS.txt` and

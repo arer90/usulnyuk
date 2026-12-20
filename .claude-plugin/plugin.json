@@ -2,7 +2,7 @@
   "name": "usulnyuk",
   "displayName": "Usulnyuk",
   "version": "0.3.0",
-  "description": "Ultra-light Rust security & AI defense plugin: SBK AI-agent firewall, deterministic YARA validator, strict PII/secret scrubber, HWN deception masking, and 12-scenario MITRE ATT&CK / OWASP Agentic AI red-team drill.",
+  "description": "Local Rust security toolkit: SBK agent firewall checked before each tool call, malware and AI-model scanning, OSV dependency audit with signed daily threat intel, YARA validator, PII scrubber, HWN deception and a 12-scenario MITRE ATT&CK / OWASP Agentic AI red-team drill.",
   "author": {
     "name": "arer90",
     "url": "https://github.com/arer90/usulnyuk"

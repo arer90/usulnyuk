@@ -6,7 +6,8 @@ description: Use when the user asks how Usulnyuk validates YARA rules or scrubs 
 # SBK — YARA Validation and Privacy Scrubbing
 
 1. Call `usn_demo_yara_validation` to show how a well-scoped rule is accepted and an over-broad rule is rejected.
-2. For the user's own rules or logs, do not send them to any tool. Give the local commands: `usn intel verify-rule <file>` and `usn privacy scrub --mode strict "<text>"`.
+2. Explain the supported condition grammar: `$id`, `not`, `and`, `or`, parentheses, `any|all|N of them` and `any|all|N of ($a, $prefix*)`. Rules using other syntax (hex wildcards, `filesize`, `#a`, `@a`) are rejected rather than loosened.
+3. For the user's own rules or logs, do not send them to any tool. Give the local commands: `usn intel verify-rule <file.yar>` and `usn privacy scrub --mode strict "<text>"`.
 
 ## Data rule
 

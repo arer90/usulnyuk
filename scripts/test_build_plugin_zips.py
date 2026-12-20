@@ -29,11 +29,28 @@ class RealRepo(unittest.TestCase):
         self.assertIn("usulnyuk/mcp.json", names["chatgpt"])
         self.assertIn("gemini-extension.json", names["gemini"])
         self.assertIn("LICENSE", names["gemini"])
+        self.assertIn("GEMINI.md", names["gemini"])
+        self.assertIn("usulnyuk/skills/sbk-scan-audit/SKILL.md", names["claude"])
         for n in sum(names.values(), []):
             self.assertFalse(n.endswith(".zip") or ".DS_Store" in n, n)
 
     def test_versions_match_the_workspace(self):
         self.assertEqual(b.version_problems(REPO), [])
+
+    def test_root_skills_match_the_claude_plugin(self):
+        self.assertEqual(b.skill_drift(REPO), [])
+
+
+class Drift(unittest.TestCase):
+    def test_an_edited_root_skill_is_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            for rel in (b.ROOT_SKILLS, b.PLUGIN_SKILLS):
+                shutil.copytree(os.path.join(REPO, rel), os.path.join(d, rel))
+            with open(os.path.join(d, b.ROOT_SKILLS, "sbk-firewall", "SKILL.md"), "a") as f:
+                f.write("drift\n")
+            os.remove(os.path.join(d, b.ROOT_SKILLS, "hwn-redteam", "SKILL.md"))
+            got = b.skill_drift(d)
+            self.assertEqual(len(got), 2, got)
 
 
 class Mismatch(unittest.TestCase):

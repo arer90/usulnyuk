@@ -140,6 +140,12 @@ test("local setup works without the engine binary", async () => {
   const r = await toolCall("usn_local_setup");
   assert.equal(r.json.result.isError, false);
   assert.match(toolResult(r).local_setup.mcp, /usn mcp serve/);
+  const s = toolResult(r).local_setup;
+  assert.match(s.ai_clients, /usn setup-ai/);
+  assert.match(s.intel_update, /usn intel update/);
+  assert.match(s.dependency_audit, /usn vuln audit/);
+  assert.match(s.malware_scan, /usn sbk scan .*--db .*--yara-dir/);
+  assert.match(s.check_download, /usn check/);
 });
 
 test("end-to-end: firewall demo runs the real engine on built-in samples only", { skip: !process.env.USN_BIN }, async () => {
