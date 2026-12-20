@@ -230,7 +230,7 @@ impl SbkScanner {
         let Ok(meta) = fs::metadata(path) else {
             return vec![];
         };
-        if !meta.is_file() {
+        if !meta.is_file() || is_own_executable(path, &meta) {
             return vec![];
         }
         // Larger files are never read whole: streamed hash plus a targeted model check.
@@ -1026,6 +1026,28 @@ pub fn evaluate_agent_action(tool_name: &str, command_or_path: &str) -> AgentAct
     agent_firewall::evaluate(tool_name, command_or_path)
 }
 
+/// The running program carries every rule as data, so scanning it would flag it (and guard
+/// would quarantine its own binary). Compared by device and inode on Unix.
+fn is_own_executable(path: &Path, meta: &fs::Metadata) -> bool {
+    static SELF_EXE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    let Some(me) = SELF_EXE.get_or_init(|| std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        static SELF_ID: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new();
+        let id = SELF_ID.get_or_init(|| fs::metadata(me).ok().map(|m| (m.dev(), m.ino())));
+        let _ = path;
+        *id == Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        path.canonicalize().ok().as_deref() == Some(me.as_path())
+    }
+}
+
 /// Encrypted Quarantine Vault with 1-Click Rollback (`usn-crypto` powered).
 pub struct QuarantineVault {
     vault_dir: PathBuf,
@@ -1221,6 +1243,13 @@ fn write_durable_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_running_scanner_executable_is_not_flagged() {
+        let me = std::env::current_exe().unwrap();
+        let hits = SbkScanner::new().scan_file(&me);
+        assert!(hits.is_empty(), "scanner flagged its own executable: {:?}", hits.iter().map(|d| &d.rule_id).collect::<Vec<_>>());
+    }
 
     #[test]
     fn byte_search_handles_edges() {
