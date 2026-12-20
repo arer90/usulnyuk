@@ -16,7 +16,7 @@
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -33,7 +33,7 @@ use usn_hwn::{
 };
 use usn_intel::validate_ai_proposed_yara;
 use usn_lowlevel::{apply_low_interference_priority, audit_memory_security, HardwareProfile};
-use usn_mcp::{handle_jsonrpc_line_with_privacy, McpScope};
+use usn_mcp::{handle_jsonrpc_line_with_privacy, read_http_head, DeadlineStream, HttpHead, McpScope, REQUEST_DEADLINE};
 use usn_privacy::{audit_anonymity_posture, PrivacyMode, PrivacyScrubber};
 use usn_sbk::{evaluate_agent_action, SbkScanner};
 use usn_selfprotect::harden_process_memory;
@@ -450,7 +450,11 @@ pub fn serve_dashboard(cfg: DashboardConfig) -> anyhow::Result<()> {
     );
 
     for stream in listener.incoming().flatten() {
-        if active.load(Ordering::Relaxed) >= MAX_CONCURRENT {
+        // Reserve a slot atomically: a separate load and fetch_add can overshoot the cap.
+        if active
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_CONCURRENT).then_some(n + 1))
+            .is_err()
+        {
             let mut s = stream;
             let _ = write_response(&mut s, "503 Service Unavailable", "application/json", b"{\"error\":\"busy\"}");
             continue;
@@ -464,7 +468,6 @@ pub fn serve_dashboard(cfg: DashboardConfig) -> anyhow::Result<()> {
         let scope = cfg.mcp_scope;
         let privacy = cfg.privacy;
         let public_demo = cfg.public_demo;
-        act.fetch_add(1, Ordering::Relaxed);
         std::thread::spawn(move || {
             let _ = handle_dashboard_conn_ex(
                 stream,
@@ -549,11 +552,18 @@ pub fn handle_dashboard_conn_ex(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut req_line = String::new();
-    if reader.read_line(&mut req_line)? == 0 {
-        return Ok(());
-    }
+    let mut reader = BufReader::new(DeadlineStream::new(stream.try_clone()?, REQUEST_DEADLINE));
+    let (req_line, headers) = match read_http_head(&mut reader)? {
+        HttpHead::Closed => return Ok(()),
+        HttpHead::TooLarge => {
+            return write_json(
+                &mut stream,
+                "431 Request Header Fields Too Large",
+                &json!({"error": "request header too large"}),
+            )
+        }
+        HttpHead::Request { request_line, headers } => (request_line, headers),
+    };
     let parts: Vec<&str> = req_line.split_whitespace().collect();
     if parts.len() < 2 {
         return write_json(&mut stream, "400 Bad Request", &json!({"error": "bad request"}));
@@ -566,24 +576,15 @@ pub fn handle_dashboard_conn_ex(
     let mut auth_header: Option<String> = None;
     let mut host: Option<String> = None;
     let mut origin: Option<String> = None;
-    loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 || line == "\r\n" || line == "\n" {
-            break;
-        }
-        if let Some((k, v)) = line.split_once(':') {
-            let kl = k.trim().to_ascii_lowercase();
-            let vt = v.trim();
-            if kl == "content-length" {
-                content_len = vt.parse::<usize>().unwrap_or(0).min(1024 * 1024);
-            } else if kl == "authorization" {
-                auth_header = Some(vt.to_string());
-            } else if kl == "host" {
-                host = Some(vt.to_string());
-            } else if kl == "origin" {
-                origin = Some(vt.to_string());
-            }
+    for (kl, vt) in headers {
+        if kl == "content-length" {
+            content_len = vt.parse::<usize>().unwrap_or(0).min(1024 * 1024);
+        } else if kl == "authorization" {
+            auth_header = Some(vt);
+        } else if kl == "host" {
+            host = Some(vt);
+        } else if kl == "origin" {
+            origin = Some(vt);
         }
     }
 
@@ -861,6 +862,52 @@ mod tests {
         c.read_to_string(&mut r).unwrap();
         srv.join().unwrap();
         r
+    }
+
+    #[test]
+    fn dashboard_answers_431_to_oversized_or_too_many_headers() {
+        // One header line that fills the whole 16 KiB budget without ending.
+        let mut big = b"GET /health HTTP/1.1\r\nX-Big: ".to_vec();
+        big.resize(16 * 1024, b'a');
+        let r = loopback_request(&big);
+        assert!(r.contains("431"), "got: {r:?}");
+
+        let mut many = String::from("GET /health HTTP/1.1\r\n");
+        for i in 0..101 {
+            many.push_str(&format!("X-{i}: v\r\n"));
+        }
+        let r = loopback_request(many.as_bytes());
+        assert!(r.contains("431"), "got: {r:?}");
+    }
+
+    #[test]
+    fn dashboard_closes_trickling_client_at_request_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let sc = PrivacyScrubber::new(PrivacyMode::StrictAnonymous);
+            if let Ok((s, _)) = listener.accept() {
+                let _ = handle_dashboard_conn(s, None, "http://127.0.0.1", PrivacyMode::StrictAnonymous, McpScope::Readonly, &sc, None, None);
+            }
+        });
+        // One byte per second never trips a 5 s per-read timeout; the whole-request deadline must.
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.write_all(b"GET /health HTTP/1.1\r\nX-Slow: ").unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let t0 = std::time::Instant::now();
+        let mut buf = [0u8; 64];
+        while t0.elapsed() < Duration::from_secs(30) {
+            match c.read(&mut buf) {
+                Ok(_) => break,
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                    if c.write_all(b"a").is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        assert!(t0.elapsed() < Duration::from_secs(13), "server kept a trickling client for {:?}", t0.elapsed());
     }
 
     #[test]
