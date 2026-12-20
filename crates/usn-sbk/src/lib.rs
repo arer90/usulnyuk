@@ -1019,12 +1019,15 @@ impl QuarantineVault {
             key.copy_from_slice(&raw);
         } else {
             usn_crypto::OsEntropyProvider.fill_bytes(&mut key);
-            fs::write(&key_file, key)?;
+            // Created owner-only, never readable by others even briefly.
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600));
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
             }
+            std::io::Write::write_all(&mut opts.open(&key_file)?, &key)?;
         }
         Self::open(dir, key, tier)
     }
