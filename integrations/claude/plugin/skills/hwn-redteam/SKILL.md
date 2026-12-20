@@ -15,4 +15,4 @@ The drill attacks Usulnyuk's own SBK and HWN controls inside a sandbox, with no 
    - `owasp-ai` — OWASP Agentic AI prompt injection, tool abuse and exfiltration
    - `resilience` — self-defense, tamper recovery and deception
 2. **Report the scorecard** in a compact Markdown table: passed versus failed, and which SBK or HWN control stopped each attack.
-3. **Follow up on failures** with concrete hardening for the user's setup (for example `usn intel update` for current rules, `usn guard` for real-time watching, and the pre-execution hook described in the project README).
+3. **Follow up on failures** with concrete hardening advice for the user's setup; the project README describes the tools for it.

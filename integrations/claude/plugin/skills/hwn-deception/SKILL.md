@@ -10,6 +10,5 @@ HWN is the deception half of Usulnyuk: a hijacked agent gets traceable decoys in
 ## Workflow
 
 1. **Show cloaked masking with `usn hwn cloak-demo`**: a trusted caller gets the real sample value, a prompt-injected agent gets a watermarked decoy. Decoys never work on real services, and handing one out is logged, so a leak can be traced.
-2. **Check traps with `usn hwn verify-traps <dir>`**: reports canaries and honey-tokens that were changed, encrypted or removed.
-3. **Deploy traps** (this writes files, so ask the user first): `usn hwn deploy-traps <dir>` places randomized canaries and watermarked honey-tokens; `usn guard --watch <dir>` watches them in real time and, in `freeze` mode, stops the process that touches them. Traps are reused across restarts, and the agent firewall asks before any agent reads the decoy registry.
-4. **Explain the strategy**: masking prevents silent theft even from a compromised AI session; watermarks give fast attribution; canaries catch mass encryption early.
+2. **Check traps with `usn hwn verify-traps <dir>`**: reports canaries and honey-tokens that were changed, encrypted or removed. It errors if the folder has no traps; then say none are deployed there.
+3. **Explain the strategy**: masking prevents silent theft even from a compromised AI session; watermarks give fast attribution; canaries catch mass encryption early.

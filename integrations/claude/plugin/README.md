@@ -4,21 +4,21 @@ Usulnyuk is an ultra-light, zero-telemetry security and AI defense toolkit organ
 
 ## Directory edition
 
-This is the Claude plugin directory edition: skills only. It has no hooks and no MCP server and uploads nothing. The only network use is `usn intel update`, which downloads the signed threat-intel pack from this project's GitHub releases. The skills tell Claude how to use the `usn` binary ([releases](https://github.com/arer90/usulnyuk/releases/latest)) on your own machine.
+This is the Claude plugin directory edition: read-only skills. It has no hooks and no MCP server. The skills only run read-only `usn` checks on your own machine: they do not download anything, upload anything, or change files or settings. `usn` itself comes from this project's [GitHub releases](https://github.com/arer90/usulnyuk/releases/latest).
 
-A pre-execution firewall hook for Claude Code and other agents is described in the project README on GitHub; this edition does not install it.
+Threat-intel updates, quarantine, canary traps, real-time watching and the pre-execution firewall hook change the machine, so this edition leaves them out; the project README on GitHub describes them.
 
 ## Capabilities
 
 - **SBK Firewall (`sbk-firewall`)**: judges proposed agent actions (destructive deletes, download-and-execute, encoded or obfuscated execution, exfiltration, reverse shells, persistence, defense evasion, secret reads).
-- **SBK Scan and Audit (`sbk-scan-audit`)**: malware, webshell and malicious AI-model scans, dependency audits against OSV advisories for PyPI, npm and crates.io, signed daily threat-intel updates and download checks.
+- **SBK Scan and Audit (`sbk-scan-audit`)**: malware, webshell and malicious AI-model scans, dependency audits against OSV advisories for PyPI, npm and crates.io and download checks.
 - **SBK YARA and Privacy (`sbk-yara-privacy`)**: validates YARA rules (syntax, over-broad strings, benign-corpus hits) and scrubs PII, IP addresses, keys and tokens from logs.
-- **HWN Deception (`hwn-deception`)**: cloaked original-value masking with watermarked decoys, plus ransomware canary traps.
+- **HWN Deception (`hwn-deception`)**: cloaked original-value masking with watermarked decoys, and checks of existing canary traps.
 - **HWN Red-Team (`hwn-redteam`)**: a sandboxed 12-scenario MITRE ATT&CK, OWASP Agentic AI and resilience scorecard.
 
 ## How it runs
 
-- Checks run locally through `usn` on your PATH; files, logs and code are not uploaded. `usn intel update` (daily is fine) downloads the signed threat-intel pack from GitHub.
+- Checks run locally through `usn` on your PATH and only read: files, logs and code are not uploaded, and nothing is downloaded or changed.
 
 ## License
 
