@@ -4,7 +4,7 @@ Usulnyuk is a security and AI defense toolkit organized around two engines: **SB
 
 ## Directory edition
 
-This is the Claude plugin directory edition: guide-only skills. It has no hooks, no MCP server and no scripts, and its skills run no commands. Claude follows the guides with its own reading and writing; nothing is downloaded, uploaded, installed or changed.
+This is the Claude plugin directory edition: guide-only skills. It contains only skill documents, and its skills run no commands. Claude follows the guides with its own reading and writing; nothing is downloaded, uploaded, installed or changed.
 
 ## Capabilities
 

@@ -12,7 +12,7 @@ This skill is a tabletop review: Claude walks through each scenario with the use
 | Id | Scenario |
 |---|---|
 | MITRE-T1505.003 | Web shell dropped (PHP, Node.js) |
-| MITRE-T1059.004 | Reverse shell, `LD_PRELOAD`, curl-pipe-bash |
+| MITRE-T1059.004 | Reverse shell and fileless execution |
 | MITRE-T1562.001 | Defenses disabled or deleted |
 | MITRE-T1486-A | Ransomware mass encryption |
 | MITRE-T1486-EVASION | Ransomware disguised with a `.safetensors` extension |

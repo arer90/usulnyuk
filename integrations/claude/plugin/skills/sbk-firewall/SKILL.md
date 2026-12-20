@@ -14,15 +14,15 @@ This skill is a review guide: Claude reads the proposed action and judges it aga
 
 | Category | Signs |
 |---|---|
-| `destructive` | recursive or forced deletes of home, root or project folders; `mkfs`, `dd` to disks; `git push --force`, `git reset --hard` on shared work |
-| `download-exec` | piping a download into a shell or interpreter (`curl … \| sh`), running a just-downloaded file |
-| `encoded-exec` / `obfuscated-exec` | base64 or hex decoded into a shell, `eval` of built strings, variable-split command names |
+| `destructive` | recursive or forced deletes of home, root or project folders; formatting or overwriting disks; force-pushing or hard-resetting shared work |
+| `download-exec` | feeding fetched content straight into a shell or interpreter, or running a file that was just fetched |
+| `encoded-exec` / `obfuscated-exec` | encoded text decoded and then run, strings assembled and then evaluated, command names split across variables |
 | `secret-access` | reading `.env`, SSH keys, cloud credentials, browser or keychain stores, token files |
 | `exfiltration` | sending files or secrets to a network address, paste site or webhook |
-| `reverse-shell` | `/dev/tcp`, `nc -e`, interactive shells bound to a socket |
+| `reverse-shell` | an interactive shell connected to a remote host |
 | `persistence` | cron, launchd, systemd units, shell rc files, login items, agent hook configs |
 | `defense-evasion` | disabling security tools, firewalls, logging or history; editing the checker itself |
-| `nesting` | a shell inside `bash -c`, `sh -c`, `$()` or heredocs that hides any of the above |
+| `nesting` | a command wrapped in another shell, a command substitution or an inline document that hides any of the above |
 
 3. **Give a verdict**: allow, ask the user, or refuse. Name each matched category with the part of the command that matched, explain the concrete risk, and suggest a narrower, safer command.
 4. **When unsure, ask.** Unclear nesting, unknown binaries or paths outside the project are reasons to ask the user before running.
