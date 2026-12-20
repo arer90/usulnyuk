@@ -19,6 +19,7 @@ members = [
     "crates/usn-mobile",
     "crates/usn-ffi",
     "crates/usn-cli",
+    "crates/usn-ca",
 ]
 
 [workspace.package]
