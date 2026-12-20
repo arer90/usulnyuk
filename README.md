@@ -38,7 +38,7 @@ Everything installs from this GitHub repository; Usulnyuk is not listed in the C
    | Claude Code | `/plugin marketplace add arer90/usulnyuk`, then `/plugin install usulnyuk@usulnyuk` (firewall hook, MCP server, skills) |
    | Gemini CLI | `gemini extensions install https://github.com/arer90/usulnyuk` |
    | Codex, Antigravity, Cursor and others | `usn setup-ai --detected-only` (add `--dry-run` to see the changes first) |
-   | ChatGPT | The connector in [`integrations/chatgpt`](integrations/chatgpt) is a public demo that takes no user data; run `usn` locally for real checks |
+   | ChatGPT | The connector in [`integrations/chatgpt`](integrations/chatgpt) looks up package versions, advisories and YARA rules in the signed intel pack; it takes only public identifiers, and `usn` runs locally for everything else |
 
 ## Core Capabilities
 

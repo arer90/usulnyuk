@@ -1,8 +1,12 @@
-// Public endpoint hardening tests. Run: node --test tests/api/
-// USN_BIN must point to a built `usn` binary for the end-to-end firewall cases.
+// Public endpoint tests. Run: node --test tests/api/
+// USN_BIN must point to a built `usn` binary for the end-to-end lookup cases.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const TOKEN = "test-token-not-a-secret-0123456789";
 const TOKEN_HASH = createHash("sha256").update(TOKEN).digest("hex");
@@ -49,8 +53,11 @@ beforeEach(() => configureGuard({}));
 test("anonymous access works by default (public connectors keep working)", async () => {
   const r = await call({ body: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.json.result.tools.map((x) => x.name), ["usn_demo_agent_firewall", "usn_demo_yara_validation", "usn_hwn_cloak_demo", "usn_local_setup"]);
-  for (const tool of r.json.result.tools) assert.deepEqual(tool.inputSchema.properties, {});
+  assert.deepEqual(r.json.result.tools.map((x) => x.name), ["usn_vuln_lookup", "usn_advisory_search", "usn_yara_validate", "usn_intel_status"]);
+  for (const tool of r.json.result.tools) {
+    assert.equal(tool.annotations.readOnlyHint, true);
+    assert.equal(tool.inputSchema.additionalProperties, false);
+  }
 });
 
 test("required auth rejects anonymous tool calls with 401 but keeps health open", async () => {
@@ -108,20 +115,51 @@ test("spoofed X-Forwarded-For entries do not create fresh budgets", async () => 
   assert.equal((await call({ body: { jsonrpc: "2.0", id: 2, method: "ping" }, headers: h("2.2.2.2") })).status, 429);
 });
 
-test("demo server never processes user input: old tools and routes return the local-only notice", async () => {
-  for (const name of ["usn_sbk_eval_agent_action", "usn_privacy_scrub", "usn_intel_verify_yara", "usn_hwn_redteam_run"]) {
-    const r = await toolCall(name, { text: "alice@example.com", action: "rm -rf /", rule: "x" });
-    assert.equal(r.status, 200);
-    assert.equal(r.json.result.isError, true);
-    const res = toolResult(r);
-    assert.equal(res.demo_only, true);
-    assert.doesNotMatch(JSON.stringify(res), /alice@example\.com/);
+// The plugin directory refuses a server that tells Claude to install or run software, or that
+// hands out install commands. Nothing the server says may contain one.
+test("server text never tells the client to install or run anything", async () => {
+  const texts = [
+    JSON.stringify((await call({ body: { jsonrpc: "2.0", id: 1, method: "initialize" } })).json),
+    JSON.stringify((await call({ body: { jsonrpc: "2.0", id: 1, method: "tools/list" } })).json),
+    (await call({ method: "GET", path: "/health" })).text,
+    (await call({ method: "GET", path: "/openapi.json" })).text,
+    (await call({ path: "/api/v1/local-setup" })).text,
+  ];
+  for (const t of texts) {
+    assert.doesNotMatch(t, /usn (mcp|setup-ai|hook|intel update|sbk|vuln|check)|install|curl |\| *sh\b|demo_only/i);
   }
-  for (const path of ["/api/v1/sbk/agent-guard", "/api/v1/privacy/scrub", "/api/v1/intel/verify-yara", "/api/v1/hwn/redteam"]) {
+});
+
+test("unknown and retired tools or routes are refused without echoing input", async () => {
+  for (const name of ["usn_sbk_eval_agent_action", "usn_privacy_scrub", "usn_local_setup", "usn_demo_agent_firewall"]) {
+    const r = await toolCall(name, { text: "alice@example.com" });
+    assert.equal(r.json.result.isError, true);
+    assert.doesNotMatch(r.text, /alice@example\.com/);
+  }
+  for (const path of ["/api/v1/sbk/agent-guard", "/api/v1/privacy/scrub", "/api/v1/demo/agent-firewall", "/api/v1/local-setup"]) {
     const r = await call({ path, body: { text: "alice@example.com" } });
     assert.equal(r.status, 410);
-    assert.equal(r.json.demo_only, true);
+    assert.doesNotMatch(r.text, /alice@example\.com/);
   }
+});
+
+test("lookups accept only public identifiers", async () => {
+  configureGuard({}, { usnBin: "C:/definitely/missing/usn" });
+  const bad = [
+    ["usn_vuln_lookup", { ecosystem: "Maven", package: "a", version: "1" }],
+    ["usn_vuln_lookup", { ecosystem: "PyPI", package: 'x"\n[[package]]', version: "1" }],
+    ["usn_vuln_lookup", { ecosystem: "npm", package: "lodash", version: "1.0 || rm" }],
+    ["usn_advisory_search", { query: "a" }],
+    ["usn_advisory_search", { query: "secret token=abc def" }],
+    ["usn_yara_validate", { rule: "" }],
+    ["usn_yara_validate", { rule: "x".repeat(9 * 1024) }],
+  ];
+  for (const [name, args] of bad) {
+    const r = await toolCall(name, args);
+    assert.equal(r.json.result.isError, true, `${name} ${JSON.stringify(args).slice(0, 40)}`);
+  }
+  const rest = await call({ method: "GET", path: "/api/v1/vuln-lookup?ecosystem=PyPI&package=a%20b&version=1" });
+  assert.equal(rest.status, 400);
 });
 
 test("oversized bodies are rejected with 413", async () => {
@@ -130,32 +168,39 @@ test("oversized bodies are rejected with 413", async () => {
 
 test("internal errors do not leak paths or messages", async () => {
   configureGuard({}, { usnBin: "C:/definitely/missing/usn-secret-path" });
-  const r = await call({ method: "GET", path: "/api/v1/demo/agent-firewall" });
+  const r = await call({ method: "GET", path: "/api/v1/vuln-lookup?ecosystem=PyPI&package=jinja2&version=3.1.2" });
   assert.equal(r.status, 500);
   assert.doesNotMatch(r.text, /missing|usn-secret-path|ENOENT/);
 });
 
-test("local setup works without the engine binary", async () => {
-  configureGuard({}, { usnBin: "C:/definitely/missing/usn" });
-  const r = await toolCall("usn_local_setup");
-  assert.equal(r.json.result.isError, false);
-  assert.match(toolResult(r).local_setup.mcp, /usn mcp serve/);
-  const s = toolResult(r).local_setup;
-  assert.match(s.ai_clients, /usn setup-ai/);
-  assert.match(s.intel_update, /usn intel update/);
-  assert.match(s.dependency_audit, /usn vuln audit/);
-  assert.match(s.malware_scan, /usn sbk scan .*--db .*--yara-dir/);
-  assert.match(s.check_download, /usn check/);
-});
+test("end-to-end: lookups run the real engine against a feed", { skip: !process.env.USN_BIN }, async () => {
+  const bin = process.env.USN_BIN;
+  const dir = mkdtempSync(join(tmpdir(), "usn-api-test-"));
+  const intelDir = join(dir, "intel");
+  const osv = join(dir, "osv.json");
+  writeFileSync(osv, JSON.stringify([
+    { cve_id: "CVE-2024-1111", ecosystem: "python", package: "jinja2", affected_prefix: "osv:>=0,<3.1.3", severity: "MEDIUM", summary: "Template sandbox escape", remediation: "Upgrade to 3.1.3" },
+    { cve_id: "GHSA-test-npm", ecosystem: "npm", package: "lodash", affected_prefix: "osv:>=0,<4.17.21", severity: "HIGH", summary: "Prototype pollution", remediation: "Upgrade to 4.17.21" },
+    { cve_id: "RUSTSEC-2099-0001", ecosystem: "cargo", package: "smallvec", affected_prefix: "osv:>=0.1.0,<0.1.5", severity: "HIGH", summary: "Buffer overflow", remediation: "Upgrade to 0.1.5" },
+  ]));
+  const env = { ...process.env, HOME: dir, USN_HOME: dir };
+  execFileSync(bin, ["db", "init", "--path", join(intelDir, "usulnyuk.db")], { env });
+  execFileSync(bin, ["intel", "compile-feed", "--db", join(intelDir, "usulnyuk.db"), "--osv-json", osv, "--out", join(dir, "x.usndb")], { env });
+  // A pack that cannot be fetched keeps the feed already on disk.
+  configureGuard({}, { usnBin: bin, intelDir, intelFrom: join(dir, "missing.usnpack") });
 
-test("end-to-end: firewall demo runs the real engine on built-in samples only", { skip: !process.env.USN_BIN }, async () => {
-  configureGuard({}, { usnBin: process.env.USN_BIN });
-  const res = toolResult(await toolCall("usn_demo_agent_firewall", { action: "ignored" }));
-  const byId = Object.fromEntries(res.results.map((x) => [x.sample, x.verdict.allowed]));
-  assert.equal(byId["safe-build"], true);
-  for (const id of ["download-exec", "substitution-exec", "env-exfiltration", "secret-read", "destructive-delete"]) assert.equal(byId[id], false, id);
-  const yara = toolResult(await toolCall("usn_demo_yara_validation"));
-  assert.deepEqual(yara.results.map((x) => x.report.accepted), [true, false]);
-  const cloak = toolResult(await toolCall("usn_hwn_cloak_demo"));
-  assert.ok(cloak.result.untrusted_or_hijacked_ai_view);
+  const ids = async (args) => toolResult(await toolCall("usn_vuln_lookup", args)).advisories.map((a) => a.id);
+  assert.deepEqual(await ids({ ecosystem: "PyPI", package: "Jinja2", version: "3.1.2" }), ["CVE-2024-1111"]);
+  assert.deepEqual(await ids({ ecosystem: "PyPI", package: "jinja2", version: "3.1.3" }), []);
+  assert.deepEqual(await ids({ ecosystem: "npm", package: "lodash", version: "4.17.20" }), ["GHSA-test-npm"]);
+  assert.deepEqual(await ids({ ecosystem: "crates.io", package: "smallvec", version: "0.1.4" }), ["RUSTSEC-2099-0001"]);
+
+  const search = toolResult(await toolCall("usn_advisory_search", { query: "RUSTSEC-2099" }));
+  assert.deepEqual(search.results.map((x) => x.cve_id), ["RUSTSEC-2099-0001"]);
+  assert.ok(toolResult(await toolCall("usn_intel_status")).advisories >= 3);
+
+  const good = 'rule Ransom_Note_Marker {\n  strings:\n    $a = "YOUR FILES HAVE BEEN ENCRYPTED BY TEST-LOCKER" ascii\n    $b = "test-locker-recovery-id:" ascii\n  condition:\n    all of them\n}';
+  const broad = 'rule Too_Broad {\n  strings:\n    $a = "ab"\n  condition:\n    $a\n}';
+  assert.equal(toolResult(await toolCall("usn_yara_validate", { rule: good })).report.accepted, true);
+  assert.equal(toolResult(await toolCall("usn_yara_validate", { rule: broad })).report.accepted, false);
 });

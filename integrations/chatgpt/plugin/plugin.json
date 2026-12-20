@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "usulnyuk",
   "version": "0.4.0",
-  "description": "Demo of the Usulnyuk local security toolkit: shows real SBK agent-firewall, YARA validation and HWN masking results on built-in samples. Your own data is checked only by the local usn binary.",
+  "description": "Usulnyuk threat-intel lookups: check a package version against OSV advisories for PyPI, npm and crates.io, search advisories, and validate YARA rules, using Usulnyuk's signed intel pack. Sends only public identifiers; your files and logs are checked only by the local usn binary.",
   "author": {
     "name": "arer90",
     "url": "https://github.com/arer90/usulnyuk"
@@ -24,14 +24,14 @@
     "com.openai": {
       "interface": {
         "displayName": "Usulnyuk",
-        "shortDescription": "Security toolkit demo; checks run locally",
-        "longDescription": "Usulnyuk (usn, 어슬녘) is an ultra-light Rust security toolkit that runs on your own machine. This connector is a demo: it shows real engine results on built-in samples and never accepts your data. Run the local usn binary to check your own agent commands, YARA rules and logs.",
+        "shortDescription": "Threat-intel lookups for packages and YARA rules",
+        "longDescription": "Usulnyuk (usn, 어슬녘) is a Rust security toolkit. This connector looks up public identifiers in Usulnyuk's signed threat-intel pack: a package name and version, an advisory id or keyword, or a YARA rule you wrote. It never takes your files, logs or secrets; those are checked only by the local usn binary.",
         "developerName": "arer90",
         "category": "Productivity",
         "capabilities": [
-          "Show SBK agent-firewall verdicts on built-in sample commands",
-          "Show YARA validation on built-in sample rules",
-          "Demonstrate HWN masking with built-in sample values",
+          "Check a package version against OSV advisories (PyPI, npm, crates.io)",
+          "Search advisories by id, package or keyword",
+          "Validate a YARA rule you wrote",
           "Explain how to run checks locally"
         ],
         "websiteURL": "https://github.com/arer90/usulnyuk",
@@ -39,8 +39,8 @@
         "privacyPolicyURL": "https://github.com/arer90/usulnyuk/blob/main/PRIVACY.md",
         "termsOfServiceURL": "https://github.com/arer90/usulnyuk/blob/main/LICENSE",
         "defaultPrompt": [
-          "Show how the Usulnyuk agent firewall judges risky commands.",
-          "How do I check my own agent commands locally with usn?"
+          "Is lodash 4.17.20 affected by any known advisory?",
+          "Validate this YARA rule before I share it."
         ],
         "brandColor": "#0A0A0C",
         "brandColorDark": "#FFFFFF",
