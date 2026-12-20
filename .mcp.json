@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "usulnyuk": {
-      "command": "usn",
-      "args": ["mcp", "serve", "--scope", "readonly", "--privacy", "strict"]
-    }
-  }
-}
