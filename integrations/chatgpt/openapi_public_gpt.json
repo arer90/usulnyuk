@@ -1,109 +1,149 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Usulnyuk (usn) — Public AI & Server Security Copilot",
-    "version": "0.1.1",
-    "termsOfService": "https://github.com/arer90/usulnyuk/blob/main/TRADEMARK.md",
-    "description": "Zero-telemetry, stateless Rust security engine API for the Public ChatGPT GPT Store. Evaluates AI agent commands for exfiltration/RCE, deterministically validates YARA rules (0 false positives), scrubs PII/IPs/API keys, and runs isolated 12-scenario MITRE ATT&CK + OWASP Agentic AI drills. Privacy Policy: https://github.com/arer90/usulnyuk/blob/main/PRIVACY.md"
+    "title": "Usulnyuk intel lookup",
+    "version": "0.3.0",
+    "description": "Usulnyuk intel lookup checks public identifiers against Usulnyuk's signed threat-intel pack: a package name and version, an advisory id or keyword, or a YARA rule you wrote. Send only those. Never send files, logs, credentials, source code or personal data. Nothing sent is stored. Privacy policy: https://github.com/arer90/usulnyuk/blob/main/PRIVACY.md"
   },
   "servers": [
     {
-      "url": "https://REPLACE_WITH_YOUR_CLOUD_RUN_OR_RENDER_URL"
+      "url": "https://usulnyuk-usn-cli.vercel.app"
     }
   ],
   "paths": {
-    "/api/v1/sbk/agent-guard": {
-      "post": {
-        "operationId": "evaluateAgentAction",
-        "summary": "Check whether an AI agent command/tool call risks secret exfiltration, prompt injection, or destructive execution",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "tool": { "type": "string", "description": "Tool name (e.g. shell, read_file, http)" },
-                  "action": { "type": "string", "description": "Proposed command, file path, or payload" }
-                },
-                "required": ["tool", "action"]
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Agent firewall verdict JSON" } }
-      }
-    },
-    "/api/v1/intel/verify-yara": {
-      "post": {
-        "operationId": "validateAiProposedYara",
-        "summary": "Deterministically validate a YARA rule against syntax errors, overly broad short strings, and benign corpus false positives",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "rule": { "type": "string", "description": "Full YARA rule source text" }
-                },
-                "required": ["rule"]
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Deterministic YARA validation report" } }
-      }
-    },
-    "/api/v1/privacy/scrub": {
-      "post": {
-        "operationId": "scrubSensitivePii",
-        "summary": "Anonymize usernames, IPv4/IPv6, emails, PEM private keys, and API tokens from logs before sharing",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "text": { "type": "string", "description": "Log or text snippet to anonymize" }
-                },
-                "required": ["text"]
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Strictly anonymized output" } }
-      }
-    },
-    "/api/v1/hwn/cloak-demo": {
+    "/api/v1/vuln-lookup": {
       "get": {
-        "operationId": "demoHwnOriginalMasking",
-        "summary": "Demonstrate HWN Cloaked Original Value Masking (trusted caller vs hijacked AI agent receiving watermarked decoy)",
-        "responses": { "200": { "description": "Cloaking comparison JSON" } }
-      }
-    },
-    "/api/v1/hwn/redteam": {
-      "post": {
-        "operationId": "runHwnPurpleTeamDrill",
-        "summary": "Execute Usulnyuk's isolated 12-scenario MITRE ATT&CK + OWASP Agentic AI Red-Team benchmark",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "enum": ["all", "mitre", "owasp-ai", "resilience"]
-                  }
+        "operationId": "vulnLookup",
+        "summary": "Check a package version against the advisories in the signed pack",
+        "x-openai-isConsequential": false,
+        "parameters": [
+          {
+            "name": "ecosystem",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PyPI",
+                "npm",
+                "crates.io"
+              ]
+            }
+          },
+          {
+            "name": "package",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching advisories",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
                 }
               }
             }
           }
+        }
+      }
+    },
+    "/api/v1/advisories": {
+      "get": {
+        "operationId": "advisorySearch",
+        "summary": "Search advisories by id, package name or keyword",
+        "x-openai-isConsequential": false,
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching advisories",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/yara/validate": {
+      "post": {
+        "operationId": "yaraValidate",
+        "summary": "Validate a YARA rule you wrote",
+        "x-openai-isConsequential": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "rule": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "rule"
+                ]
+              }
+            }
+          }
         },
-        "responses": { "200": { "description": "12/12 Purple-Team defense scorecard" } }
+        "responses": {
+          "200": {
+            "description": "Validator report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intel/status": {
+      "get": {
+        "operationId": "intelStatus",
+        "summary": "Loaded pack version and size",
+        "x-openai-isConsequential": false,
+        "responses": {
+          "200": {
+            "description": "Pack status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

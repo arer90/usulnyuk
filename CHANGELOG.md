@@ -7,6 +7,25 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 
 ## [Unreleased]
 
+### Changed
+- The hosted endpoint (`usulnyuk-usn-cli.vercel.app`, used by the Claude and ChatGPT connectors)
+  is now a threat-intel lookup service instead of a demo on built-in samples. Its tools check a
+  package version against the advisories in the signed intel pack (`usn_vuln_lookup`), search
+  advisories (`usn_advisory_search`), validate a YARA rule (`usn_yara_validate`) and report the
+  loaded pack (`usn_intel_status`). They take only public identifiers, reject anything else,
+  store nothing, and no longer hand out install or setup commands. The server downloads and
+  verifies the pack with `usn intel update` and refreshes it every 6 hours; Vercel builds now use
+  the v0.4.0 binary.
+- PRIVACY.md covers the hosted service: what it receives, that it stores nothing, and what the
+  host processes. The ChatGPT connector's skills, description and GPT Builder sheet send only
+  public identifiers.
+
+### Added
+- `scripts/check_directory_edition.py`: a pre-flight check for the Claude plugin directory
+  edition that turns each finding the directory has raised (changed MCP server, command-like
+  text, local-only claims next to a remote server, unknown tools) into a test, run in CI.
+- CI runs the hosted endpoint's tests against a freshly built `usn`.
+
 ## [0.4.0] - 2026-12-21
 
 ### Added

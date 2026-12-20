@@ -5,7 +5,9 @@ description: Use when the user wants to scan files, downloads or projects for ma
 
 # SBK — Scan, Dependency Audit and Threat Intel (local only)
 
-These checks read the user's files, so they run only on the user's machine. Give the commands and help read the output:
+To check a package version the user names, call `usn_vuln_lookup` (ecosystem `PyPI`, `npm` or `crates.io`, package, version) or `usn_advisory_search` (advisory id, package or keyword). `usn_intel_status` shows the loaded pack. These send only public identifiers.
+
+Checks that read the user's files run only on the user's machine. Give the commands and help read the output:
 
 - `usn intel update` — downloads the signed daily pack, verifies it against the publisher key built into `usn`, and stores malware hashes, OSV advisories (PyPI, npm, crates.io) and YARA rules under `~/.usulnyuk/intel`.
 - `usn vuln audit <project>` — matches `requirements.txt` (`==` pins), `package-lock.json` and `Cargo.lock` against the OSV version ranges; each finding gives the advisory id, severity and the fixed version.
@@ -15,4 +17,4 @@ These checks read the user's files, so they run only on the user's machine. Give
 
 ## Data rule
 
-The connected server is a public demo. It runs the real engine only on built-in samples and does not accept user data. Never send the user's commands, logs, rules, file contents, secrets or personal data to any tool. For real checks, point the user to the local `usn` binary, which keeps everything on their machine (`usn_local_setup` returns the commands).
+The connected server is a public lookup service. Send it only public identifiers: an ecosystem, package name and version, an advisory id or keyword, or a YARA rule the user wrote and agreed to send. Never send the user's commands, logs, file contents, secrets or personal data to any tool. Checks on those run only in the local `usn` binary, which keeps everything on the user's machine.

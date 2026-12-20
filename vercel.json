@@ -4,7 +4,7 @@
   "outputDirectory": "public",
   "functions": {
     "api/index.mjs": {
-      "maxDuration": 15,
+      "maxDuration": 30,
       "includeFiles": "api/bin/usn"
     }
   },

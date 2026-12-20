@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const VERSION = "v0.1.1";
+const VERSION = "v0.4.0";
 const URL = `https://github.com/arer90/usulnyuk/releases/download/${VERSION}/usn-linux-x86_64-musl`;
-const EXPECTED_SHA256 = "aeb941b9760590eb755459e90f4ca841a535cd134734e44ba4d86e28c64db2e8";
+const EXPECTED_SHA256 = "32b57eb18d2cfc5fee2b7e8d50edc636d54433cbc724b9ea8dd205f88fd73e73";
 
 const res = await fetch(URL, { redirect: "follow" });
 if (!res.ok) {
