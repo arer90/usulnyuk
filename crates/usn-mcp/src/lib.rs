@@ -681,6 +681,9 @@ pub fn serve_http_hardened(
             "Refusing to bind plaintext HTTP MCP on non-loopback address `{bind_addr}`. Bind 127.0.0.1 behind SSH/WireGuard/mTLS or pass --allow-non-loopback explicitly."
         );
     }
+    if allow_non_loopback && bearer_token.len() < 12 {
+        anyhow::bail!("--allow-non-loopback requires a Bearer token of at least 12 characters (`USN_MCP_TOKEN`).");
+    }
 
     let listener = TcpListener::bind(parsed)?;
     let scrubber = Arc::new(PrivacyScrubber::new(privacy));
@@ -921,6 +924,17 @@ mod tests {
 
         drop(slowloris);
         srv.join().unwrap();
+    }
+
+    #[test]
+    fn allow_non_loopback_requires_token_of_12_chars() {
+        // Before the check this call binds and serves forever, so run it with a timeout.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = serve_http_hardened("127.0.0.1:0", "short", McpScope::Readonly, PrivacyMode::StrictAnonymous, true);
+            let _ = tx.send(r.is_err());
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)), Ok(true));
     }
 
     /// Serve one connection on a fresh loopback listener; returns its address.
