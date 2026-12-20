@@ -782,7 +782,9 @@ fn inspect_pickle_stream(path: &Path, bytes: &[u8], hash: &str, rule_id: &str, m
             return Some(detection(format!("Pickle imports `{m}.{n}`: {why}")));
         }
     }
-    if w.complete && w.dynamic_import {
+    // A computed import runs as soon as the unpickler reaches it, so a later parse error
+    // does not make it safe. Only streams that start like a pickle are judged this way.
+    if w.dynamic_import && (w.complete || pickle::looks_like_binary_pickle(bytes)) {
         return Some(detection("Pickle builds an import name at load time (STACK_GLOBAL on computed values)".into()));
     }
     if w.complete && w.extension_import {
@@ -1411,6 +1413,45 @@ mod tests {
         // Python 2 spellings.
         assert!(rce_detected("m.pkl", &pickle_p0("commands", "getoutput")));
         assert!(rce_detected("m.pkl", &pickle_p0("__builtin__", "apply")));
+    }
+
+    #[test]
+    fn stack_shuffles_before_stack_global_do_not_hide_the_import() {
+        // os, system, x; POP; STACK_GLOBAL; 'id'; TUPLE1; REDUCE; then an invalid byte.
+        let pop = b"\x80\x04\x8c\x02os\x8c\x06system\x8c\x01x0\x93\x8c\x02id\x85R\xff";
+        // DUP then POP, and MARK ... POP_MARK, between the operands and STACK_GLOBAL.
+        let dup = b"\x80\x04\x8c\x02os\x8c\x06system20\x93\x8c\x02id\x85R\xff";
+        let pop_mark = b"\x80\x04\x8c\x02os\x8c\x06system(\x8c\x01a\x8c\x01b1\x93\x8c\x02id\x85R\xff";
+        for (what, p) in [("POP", &pop[..]), ("DUP", &dup[..]), ("POP_MARK", &pop_mark[..])] {
+            for name in ["model.pt", "x.bin", "x.pkl"] {
+                assert!(rce_detected(name, p), "{what} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn computed_import_is_dangerous_even_in_a_broken_stream() {
+        let mut p = vec![0x80, 0x04];
+        short_str(&mut p, "os");
+        p.extend_from_slice(b")\x93)R\xff");
+        assert!(rce_detected("x.bin", &p));
+        // A non-pickle file under a model extension is not judged as a pickle.
+        assert!(!rce_detected("x.bin", b"\x93\x93\x93 not a pickle"));
+    }
+
+    #[test]
+    fn known_gadgets_outside_os_and_builtins_are_detected() {
+        for (m, n) in [
+            ("pydoc", "pipepager"),
+            ("_osx_support", "_read_output"),
+            ("numpy.testing._private.utils", "runstring"),
+            ("uuid", "_get_command_stdout"),
+            ("operator", "methodcaller"),
+            ("operator", "attrgetter"),
+        ] {
+            assert!(rce_detected("m.pkl", &pickle_p0(m, n)), "protocol 0 {m}.{n}");
+            assert!(rce_detected("m.pkl", &pickle_p4(m, n)), "protocol 4 {m}.{n}");
+        }
     }
 
     #[test]
