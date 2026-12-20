@@ -255,7 +255,7 @@ pub fn run_profile(opts: LaunchOptions) -> anyhow::Result<LaunchReport> {
                 let p = watchdog_dir.join("usulnyuk-guard.service");
                 fs::write(
                     &p,
-                    generate_systemd_watchdog_unit(&exe_str, &state_dir.display().to_string()),
+                    generate_systemd_watchdog_unit(&exe_str, &watch_str, &state_dir.display().to_string()),
                 )?;
                 p
             };

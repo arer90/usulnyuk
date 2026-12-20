@@ -616,8 +616,12 @@ enum SelfProtectCmd {
     WatchdogUnit {
         #[arg(long, default_value = "/usr/local/bin/usn")]
         bin_path: String,
-        #[arg(long, default_value = "/var/lib/usulnyuk")]
-        vault_dir: String,
+        /// Directory the guard watches
+        #[arg(long, default_value = "/var/www")]
+        watch_dir: String,
+        /// State directory (USN_HOME): DB, incident log, registry, quarantine vault
+        #[arg(long, alias = "vault-dir", default_value = "/var/lib/usulnyuk")]
+        state_dir: String,
     },
     /// Generate a macOS launchd KeepAlive watchdog plist
     LaunchdPlist {
@@ -1452,9 +1456,10 @@ fn main() -> Result<()> {
             }
             SelfProtectCmd::WatchdogUnit {
                 bin_path,
-                vault_dir,
+                watch_dir,
+                state_dir,
             } => {
-                println!("{}", generate_systemd_watchdog_unit(&bin_path, &vault_dir));
+                println!("{}", generate_systemd_watchdog_unit(&bin_path, &watch_dir, &state_dir));
             }
             SelfProtectCmd::LaunchdPlist {
                 bin_path,
