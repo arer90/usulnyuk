@@ -142,6 +142,20 @@ fn path_form(word: &str) -> String {
 }
 
 /// The usn decoy registry (it lists every decoy, so reading it defeats the tripwire).
+/// `https://` URL whose host is a widely used API endpoint (or the local machine).
+fn is_known_api_url(url: &str) -> bool {
+    const HOSTS: &[&str] = &[
+        "api.github.com", "uploads.github.com", "gitlab.com", "api.openai.com", "api.anthropic.com",
+        "generativelanguage.googleapis.com", "registry.npmjs.org", "upload.pypi.org", "pypi.org",
+        "huggingface.co", "api.vercel.com", "localhost", "127.0.0.1",
+    ];
+    let Some(rest) = url.trim_matches(|c| c == '"' || c == '\'').strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+    HOSTS.iter().any(|h| host == *h || host.ends_with(&format!(".{h}")))
+}
+
 fn is_decoy_registry(word: &str) -> bool {
     let p = path_form(word);
     p.ends_with("/hwn_registry.json") && p.len() > "/hwn_registry.json".len()
@@ -1144,8 +1158,12 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
                 secret_src[ci] = true;
             }
         }
-        // A token in an `Authorization` header sent over HTTPS is ordinary API use.
-        let https_only = words.iter().filter(|w| w.text.contains("://")).all(|w| w.text.starts_with("https://"));
+        // A token in an `Authorization` header sent over HTTPS to a well-known API host is
+        // ordinary agent work; the same header to any other host could be exfiltration.
+        let https_only = {
+            let mut urls = words.iter().filter(|w| w.text.contains("://")).peekable();
+            urls.peek().is_some() && urls.all(|w| is_known_api_url(&w.text))
+        };
         for (wi, w) in words.iter().enumerate() {
             if is_decoy_registry(&w.text) {
                 f.add("defense-evasion", "reads the usn decoy registry, which lists every decoy");
