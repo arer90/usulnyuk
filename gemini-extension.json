@@ -1,7 +1,7 @@
 {
   "name": "usulnyuk-security",
   "version": "0.3.0",
-  "description": "Ultra-light 3MB self-defending, offline-first Rust antivirus & AI security engine (SBK antivirus/quarantine/AI-model/agent firewall + HWN randomized canaries/ransomware freeze/12-drill Red-Team).",
+  "description": "Local Rust security engine (single 4-5 MB binary): SBK agent firewall, antivirus with reversible quarantine, malicious AI-model detection, OSV dependency audit with signed daily threat intel; HWN canaries, ransomware freeze and a 12-scenario red-team drill.",
   "mcpServers": {
     "usulnyuk": {
       "command": "usn",

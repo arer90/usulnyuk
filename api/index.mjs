@@ -39,6 +39,11 @@ const LOCAL_ONLY = {
     repository: REPO,
     mcp: "usn mcp serve --scope readonly --privacy strict",
     claude_code_hook: "usn hook claude-pre-tool-use",
+    ai_clients: "usn setup-ai --detected-only   # MCP server + pre-execution hook for Claude Code, Codex, Antigravity, Gemini CLI, Cursor (--dry-run previews)",
+    intel_update: "usn intel update   # signed daily pack: malware hashes, OSV advisories, YARA rules -> ~/.usulnyuk/intel",
+    dependency_audit: "usn vuln audit .   # requirements.txt / package-lock.json / Cargo.lock against OSV ranges",
+    malware_scan: "usn sbk scan . --db ~/.usulnyuk/intel/usulnyuk.db --yara-dir ~/.usulnyuk/intel/rules",
+    check_download: "usn check <file>   # exit 0 allow, 1 warn, 2 quarantine-level",
   },
 };
 

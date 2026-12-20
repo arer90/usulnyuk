@@ -1,26 +1,18 @@
 ---
 name: sbk-yara-privacy
-description: Use when drafting or validating YARA malware and ransomware detection rules with Usulnyuk's SBK (Saebyeok / 새벽) deterministic validator, or when scrubbing PII, IP addresses, and sensitive keys from incident logs before sharing.
+description: Use when drafting or validating YARA malware and ransomware rules with Usulnyuk's SBK (Saebyeok / 새벽) deterministic validator, or when scrubbing usernames, IP addresses, emails, keys and tokens from logs before sharing them.
 ---
 
-# SBK (Saebyeok / 새벽) — YARA Validation and PII Scrubbing
+# SBK (Saebyeok / 새벽) — YARA Validation and Privacy Scrubbing
 
-This SBK workflow ensures threat detection rules are safe against false positives and ensures diagnostic logs never leak sensitive identities or private keys.
+## Workflow A — YARA rule audit
 
-## Workflow A — Deterministic YARA Rule Audit
+1. **Write a well-scoped rule**: a clear identifier, a `meta` block (`author`, `description`, `severity`), specific `strings` (no short generic literals under 6 bytes or common OS strings) and a bounded `condition`. Keep live payloads and real secrets out of the rule.
+2. **Stay inside the supported condition grammar**: `$id`, `not`, `and`, `or`, parentheses, `any of them`, `all of them`, `N of them`, and `any|all|N of ($a, $prefix*)`, keywords in lowercase. The validator rejects rules that use other syntax (hex wildcards `??`, jumps, `filesize`, `#a`, `@a`, ...), and scanners skip them, rather than loosening the condition.
+3. **Validate with `usn_intel_verify_yara`**: pass the full rule source in `rule`. It checks syntax, over-broad literals and hits on a benign corpus. Revise and re-run until it is accepted. The local equivalent is `usn intel verify-rule <file.yar>`.
+4. **Deliver** the accepted rule in a fenced `yara` block with the validator result. Rules can ship in a signed `.usnpack` (`usn intel export-pack`).
 
-1. **Review Rule Quality**
-   - Confirm the rule includes a clear identifier, `meta` block (`author`, `description`, `severity`), specific `strings` (avoiding short generic ASCII literals under 6 bytes or common operating-system strings), and a bounded `condition`.
-   - Keep live exploit payloads and unredacted sensitive strings out of rule metadata and comments.
-2. **Validate via `usn_intel_verify_yara`**
-   - Call `usn_intel_verify_yara` with the exact `rule` source text.
-   - If the validator flags syntax problems or overly broad literals, revise the rule and re-validate until it passes cleanly.
-3. **Deliver the Verified Rule**
-   - Output the validated rule inside a fenced `yara` code block along with the validator result and point users to the official Usulnyuk documentation for offline post-quantum signed rule packs.
+## Workflow B — Log and PII scrubbing
 
-## Workflow B — Strict Log and PII Anonymization
-
-1. **Scrub via `usn_privacy_scrub`**
-   - Call `usn_privacy_scrub` with the raw diagnostic or incident snippet in `text`.
-2. **Return Redacted Output**
-   - Present the scrubbed output verbatim and list which sensitive categories were redacted (usernames, IPv4/IPv6 addresses, email addresses, private keys, or API access keys).
+1. Call `usn_privacy_scrub` with the raw text in `text` (strict mode: usernames, IPv4/IPv6, emails, PEM keys, API/AWS/Bearer/JWT tokens). Locally: `usn privacy scrub --mode strict "<text>"`.
+2. Return the scrubbed output verbatim and list which categories were redacted.

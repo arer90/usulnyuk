@@ -4,17 +4,19 @@ Usulnyuk is an ultra-light, zero-telemetry security and AI defense toolkit organ
 
 ## Capabilities
 
-- **SBK Firewall (`sbk-firewall`)**: Evaluates proposed AI-agent tool actions for prompt injection, sensitive data exfiltration, and destructive execution risk.
-- **SBK YARA and Privacy (`sbk-yara-privacy`)**: Validates YARA malware and ransomware rules for syntax and false-positive safety, and scrubs sensitive PII and IP addresses from diagnostic logs.
-- **HWN Deception (`hwn-deception`)**: Demonstrates cloaked original-value masking with watermarked decoys against hijacked AI sessions and explains stealth canary defenses.
-- **HWN Red-Team (`hwn-redteam`)**: Provides an isolated 12-scenario MITRE ATT&CK, OWASP Agentic AI, and resilience security scorecard.
+- **SBK Firewall (`sbk-firewall`)**: judges proposed agent actions (destructive deletes, download-and-execute, encoded or obfuscated execution, exfiltration, reverse shells, persistence, defense evasion, secret reads).
+- **SBK Scan and Audit (`sbk-scan-audit`)**: malware, webshell and malicious AI-model scans, dependency audits against OSV advisories for PyPI, npm and crates.io, signed daily threat-intel updates, download checks and Linux/macOS compromise assessment.
+- **SBK YARA and Privacy (`sbk-yara-privacy`)**: validates YARA rules (syntax, over-broad strings, benign-corpus hits) and scrubs PII, IP addresses, keys and tokens from logs.
+- **HWN Deception (`hwn-deception`)**: cloaked original-value masking with watermarked decoys, plus ransomware canary traps.
+- **HWN Red-Team (`hwn-redteam`)**: a sandboxed 12-scenario MITRE ATT&CK, OWASP Agentic AI and resilience scorecard.
 
 ## How it runs
 
-Everything runs locally through the `usn` binary on your PATH; requests, logs and code never leave your machine.
+Everything runs locally through the `usn` binary on your PATH ([releases](https://github.com/arer90/usulnyuk/releases)); requests, logs and code never leave your machine.
 
-- **MCP tools** start `usn mcp serve --scope readonly --privacy strict`.
-- **Pre-execution check**: a `PreToolUse` hook passes each Bash, PowerShell, Read, Write and Edit call to `usn hook claude-pre-tool-use`. Normal work passes silently; flagged calls (destructive deletes, download-and-execute, secret reads or exfiltration, persistence, defense evasion) ask for your approval first. Set `USN_HOOK_MODE=deny` to block them instead.
+- **MCP tools** start `usn mcp serve --scope readonly --privacy strict`: read-only checks and scans, nothing that changes your system.
+- **Pre-execution check**: a `PreToolUse` hook passes each Bash, PowerShell, Read, Write, Edit, MultiEdit, NotebookEdit, Grep, Glob and WebFetch call, and every MCP tool call, to `usn hook claude-pre-tool-use`. Normal work passes silently; flagged calls ask for your approval first. Set `USN_HOOK_MODE=deny` to block them instead. The firewall also asks before an agent edits hook configs, the `usn` binary or `~/.usulnyuk`.
+- **Threat intel**: run `usn intel update` (daily is fine). The pack is verified against the publisher key built into `usn`; dependency audits then use its OSV advisories.
 - If `usn` is not found, the hook reports an error and the call proceeds, so the plugin never locks you out.
 
 ## License
