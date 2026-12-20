@@ -102,6 +102,9 @@ pub struct QuarantineRecord {
     pub tier: CryptoTier,
     pub quarantined_at: DateTime<Utc>,
     pub sealed_path: String,
+    /// Unix permission bits of the original file, so restore keeps it executable.
+    #[serde(default)]
+    pub mode: Option<u32>,
 }
 
 pub struct SbkScanner {
@@ -1046,6 +1049,13 @@ impl QuarantineVault {
     pub fn quarantine_file(&self, target: &Path, reason: &str) -> Result<QuarantineRecord, SbkError> {
         let bytes = fs::read(target)?;
         let original_blake3 = blake3_hex(&bytes);
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            Some(fs::metadata(target)?.permissions().mode() & 0o7777)
+        };
+        #[cfg(not(unix))]
+        let mode = None;
         let id = format!(
             "q-{}-{}",
             Utc::now().timestamp_millis(),
@@ -1065,6 +1075,7 @@ impl QuarantineVault {
             tier: self.tier,
             quarantined_at: Utc::now(),
             sealed_path: sealed_path.display().to_string(),
+            mode,
         };
 
         let manifest_path = self.vault_dir.join(format!("{id}.meta.json"));
@@ -1086,11 +1097,28 @@ impl QuarantineVault {
         let aad = format!("usulnyuk-quarantine:{}:{}", record.id, record.original_path);
         let plaintext = open_symmetric(&sealed, &self.master_key, aad.as_bytes())?;
 
+        if blake3_hex(plaintext.as_slice()) != record.original_blake3 {
+            return Err(SbkError::Io(std::io::Error::other(format!("quarantined content of {id} does not match its recorded hash"))));
+        }
+
         let dest = PathBuf::from(&record.original_path);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&dest, plaintext.as_slice())?;
+        // Never overwrite: a file now at the original path may be a newer, legitimate one.
+        let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&dest).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                SbkError::Io(std::io::Error::other(format!("{} already exists; move it away before restoring", dest.display())))
+            } else {
+                SbkError::Io(e)
+            }
+        })?;
+        std::io::Write::write_all(&mut out, plaintext.as_slice())?;
+        #[cfg(unix)]
+        if let Some(m) = record.mode {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dest, fs::Permissions::from_mode(m))?;
+        }
         Ok(dest)
     }
 }

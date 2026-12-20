@@ -363,7 +363,7 @@ pub fn run_setup_ai(opts: SetupAiOptions) -> anyhow::Result<SetupAiSummary> {
             &home.join(".claude").join("settings.json"),
             None,
             json!({
-                "matcher": "Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit|WebFetch|mcp__.*",
+                "matcher": "Bash|PowerShell|Read|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|WebFetch|mcp__.*",
                 "hooks": [{ "type": "command", "command": hook_command(&opts.usn_bin, "claude-pre-tool-use"), "timeout": 10 }]
             }),
             opts.dry_run,
