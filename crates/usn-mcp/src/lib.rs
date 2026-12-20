@@ -14,7 +14,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use usn_crypto::blake3_hash;
 use usn_db::UsnDatabase;
 use usn_governor::WorkloadGovernor;
@@ -570,6 +570,85 @@ fn verify_bearer_token(auth_header: Option<&str>, expected_token: &str) -> bool 
     diff == 0
 }
 
+/// Most bytes of request line plus headers read before auth; more is answered with 431.
+pub const MAX_HEADER_BYTES: u64 = 16 * 1024;
+/// Most header lines read before auth; more is answered with 431.
+pub const MAX_HEADER_LINES: usize = 100;
+/// Time a client gets to send its whole request (headers and body). A per-read timeout alone
+/// restarts on every byte, so a client trickling one byte a second would hold a worker forever.
+pub const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
+
+/// A socket reader that fails with `TimedOut` once its deadline has passed.
+pub struct DeadlineStream {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl DeadlineStream {
+    pub fn new(stream: TcpStream, budget: Duration) -> Self {
+        Self { stream, deadline: Instant::now() + budget }
+    }
+}
+
+impl Read for DeadlineStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "request deadline exceeded"));
+        }
+        self.stream.set_read_timeout(Some(left.min(Duration::from_secs(5))))?;
+        self.stream.read(buf)
+    }
+}
+
+/// The request line and headers of an HTTP request, read within the limits above.
+pub enum HttpHead {
+    /// The peer closed before sending a request line.
+    Closed,
+    /// Over [`MAX_HEADER_BYTES`] or [`MAX_HEADER_LINES`]: answer 431.
+    TooLarge,
+    /// Header names are lowercased; values are trimmed.
+    Request { request_line: String, headers: Vec<(String, String)> },
+}
+
+/// Read the request line and headers, never more than [`MAX_HEADER_BYTES`] in all.
+pub fn read_http_head<R: BufRead>(reader: &mut R) -> io::Result<HttpHead> {
+    let mut budget = MAX_HEADER_BYTES;
+    let mut request_line: Option<String> = None;
+    let mut header_lines = 0usize;
+    let mut headers = Vec::new();
+    loop {
+        let mut line = String::new();
+        let n = reader.by_ref().take(budget).read_line(&mut line)?;
+        budget -= n as u64;
+        let complete = line.ends_with('\n');
+        if !complete && budget == 0 {
+            return Ok(HttpHead::TooLarge);
+        }
+        if request_line.is_none() {
+            if n == 0 {
+                return Ok(HttpHead::Closed);
+            }
+            request_line = Some(line);
+        } else {
+            if n == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+            header_lines += 1;
+            if header_lines > MAX_HEADER_LINES {
+                return Ok(HttpHead::TooLarge);
+            }
+            if let Some((k, v)) = line.split_once(':') {
+                headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+            }
+        }
+        if !complete {
+            break; // EOF in the middle of a line
+        }
+    }
+    Ok(HttpHead::Request { request_line: request_line.unwrap_or_default(), headers })
+}
+
 /// Serve authenticated MCP over HTTP (`POST /mcp`, `GET /health`) for remote Hermes Agent fleets.
 /// Recommend binding to `127.0.0.1:8787` behind SSH tunnel / WireGuard / Tailscale / mTLS proxy.
 pub fn serve_http(bind_addr: &str, bearer_token: &str, scope: McpScope) -> anyhow::Result<()> {
@@ -602,6 +681,9 @@ pub fn serve_http_hardened(
             "Refusing to bind plaintext HTTP MCP on non-loopback address `{bind_addr}`. Bind 127.0.0.1 behind SSH/WireGuard/mTLS or pass --allow-non-loopback explicitly."
         );
     }
+    if allow_non_loopback && bearer_token.len() < 12 {
+        anyhow::bail!("--allow-non-loopback requires a Bearer token of at least 12 characters (`USN_MCP_TOKEN`).");
+    }
 
     let listener = TcpListener::bind(parsed)?;
     let scrubber = Arc::new(PrivacyScrubber::new(privacy));
@@ -613,7 +695,10 @@ pub fn serve_http_hardened(
         "usulnyuk-mcp HTTP listening on http://{bind_addr}/mcp (scope={scope:?}, privacy={privacy:?}, auth=Bearer, timeout=5s, max_conn={MAX_CONCURRENT})"
     );
     for stream in listener.incoming().flatten() {
-        if active.load(Ordering::Relaxed) >= MAX_CONCURRENT {
+        // Reserve a slot atomically (a separate load and fetch_add can overshoot the cap);
+        // give it back at once when the server is full.
+        if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT {
+            active.fetch_sub(1, Ordering::AcqRel);
             let mut s = stream;
             let _ = write_http_json(
                 &mut s,
@@ -625,7 +710,6 @@ pub fn serve_http_hardened(
         let sc = Arc::clone(&scrubber);
         let tk = Arc::clone(&token);
         let act = Arc::clone(&active);
-        act.fetch_add(1, Ordering::Relaxed);
         std::thread::spawn(move || {
             let _ = handle_http_connection_with_privacy(stream, &tk, scope, &sc);
             act.fetch_sub(1, Ordering::Relaxed);
@@ -653,11 +737,18 @@ pub fn handle_http_connection_with_privacy(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
-        return Ok(());
-    }
+    let mut reader = BufReader::new(DeadlineStream::new(stream.try_clone()?, REQUEST_DEADLINE));
+    let (request_line, headers) = match read_http_head(&mut reader)? {
+        HttpHead::Closed => return Ok(()),
+        HttpHead::TooLarge => {
+            return write_http_json(
+                &mut stream,
+                "431 Request Header Fields Too Large",
+                &json!({"error": "request header too large"}),
+            )
+        }
+        HttpHead::Request { request_line, headers } => (request_line, headers),
+    };
     let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
         return write_http_json(&mut stream, "400 Bad Request", &json!({"error": "bad request"}));
@@ -666,20 +757,11 @@ pub fn handle_http_connection_with_privacy(
 
     let mut content_len: usize = 0;
     let mut auth_header: Option<String> = None;
-    loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 || line == "\r\n" || line == "\n" {
-            break;
-        }
-        if let Some((k, v)) = line.split_once(':') {
-            let kl = k.trim().to_ascii_lowercase();
-            let vt = v.trim();
-            if kl == "content-length" {
-                content_len = vt.parse::<usize>().unwrap_or(0).min(2 * 1024 * 1024);
-            } else if kl == "authorization" {
-                auth_header = Some(vt.to_string());
-            }
+    for (kl, vt) in headers {
+        if kl == "content-length" {
+            content_len = vt.parse::<usize>().unwrap_or(0).min(2 * 1024 * 1024);
+        } else if kl == "authorization" {
+            auth_header = Some(vt);
         }
     }
 
@@ -841,6 +923,88 @@ mod tests {
 
         drop(slowloris);
         srv.join().unwrap();
+    }
+
+    #[test]
+    fn allow_non_loopback_requires_token_of_12_chars() {
+        // Before the check this call binds and serves forever, so run it with a timeout.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let r = serve_http_hardened("127.0.0.1:0", "short", McpScope::Readonly, PrivacyMode::StrictAnonymous, true);
+            let _ = tx.send(r.is_err());
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)), Ok(true));
+    }
+
+    /// Serve one connection on a fresh loopback listener; returns its address.
+    fn serve_one() -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((s, _)) = listener.accept() {
+                let _ = handle_http_connection(s, "tok", McpScope::Readonly);
+            }
+        });
+        addr
+    }
+
+    /// Read until EOF, tolerating a reset after the server answered and closed.
+    fn read_all_lossy(c: &mut TcpStream) -> String {
+        let _ = c.set_read_timeout(Some(Duration::from_secs(15)));
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = c.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[test]
+    fn http_mcp_answers_431_to_oversized_header() {
+        // One header line that fills the whole 16 KiB budget without ending.
+        let mut req = b"GET /health HTTP/1.1\r\nX-Big: ".to_vec();
+        req.resize(16 * 1024, b'a');
+        let mut c = TcpStream::connect(serve_one()).unwrap();
+        c.write_all(&req).unwrap();
+        let out = read_all_lossy(&mut c);
+        assert!(out.contains("431"), "got: {out:?}");
+    }
+
+    #[test]
+    fn http_mcp_answers_431_to_too_many_header_lines() {
+        let mut req = String::from("GET /health HTTP/1.1\r\n");
+        for i in 0..101 {
+            req.push_str(&format!("X-{i}: v\r\n"));
+        }
+        let mut c = TcpStream::connect(serve_one()).unwrap();
+        c.write_all(req.as_bytes()).unwrap();
+        let out = read_all_lossy(&mut c);
+        assert!(out.contains("431"), "got: {out:?}");
+    }
+
+    #[test]
+    fn http_mcp_closes_trickling_client_at_request_deadline() {
+        // One byte per second never trips a 5 s per-read timeout; the whole-request deadline must.
+        let mut c = TcpStream::connect(serve_one()).unwrap();
+        c.write_all(b"GET /health HTTP/1.1\r\nX-Slow: ").unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let t0 = std::time::Instant::now();
+        let mut buf = [0u8; 64];
+        while t0.elapsed() < Duration::from_secs(30) {
+            match c.read(&mut buf) {
+                Ok(_) => break,
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                    if c.write_all(b"a").is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        assert!(t0.elapsed() < Duration::from_secs(13), "server kept a trickling client for {:?}", t0.elapsed());
     }
 
     #[test]

@@ -896,7 +896,8 @@ enum IntelCmd {
         #[arg(long)]
         key_passphrase_file: Option<PathBuf>,
     },
-    /// Verify PQC signature (+ pinned root key + YARA safety gate) and apply an offline `.usnpack` update
+    /// Verify PQC signature (+ pinned root key + YARA safety gate) and apply an offline `.usnpack` update.
+    /// The pack must be signed by `--pinned-key`, or by default by the official key built into usn.
     ApplyPack {
         #[arg(long)]
         pack: PathBuf,
@@ -904,8 +905,12 @@ enum IntelCmd {
         db: PathBuf,
         #[arg(long)]
         yara_out_dir: Option<PathBuf>,
+        /// Publisher public key (`*.pub.json`) for your own packs. Default: the official key built into usn.
         #[arg(long)]
         pinned_key: Option<PathBuf>,
+        /// Accept a pack signed by the key it carries itself (no publisher check; testing only)
+        #[arg(long, conflicts_with = "pinned_key")]
+        insecure_self_signed: bool,
         /// Rollback-protection state (default: <db>.packstate.json)
         #[arg(long)]
         state: Option<PathBuf>,
@@ -1345,10 +1350,11 @@ fn main() -> Result<()> {
                 db,
                 yara_out_dir,
                 pinned_key,
+                insecure_self_signed,
                 state,
             } => {
                 let mut database = UsnDatabase::open(&db)?;
-                let pinned = load_optional_pinned_key(pinned_key.as_deref())?;
+                let pinned = apply_pack_key(pinned_key.as_deref(), insecure_self_signed)?;
                 let state = state.unwrap_or_else(|| pack_state_path(&db));
                 let rep = apply_offline_update_pack_checked(
                     &pack,
@@ -1378,7 +1384,7 @@ fn main() -> Result<()> {
                     chrono::Utc::now(),
                 );
                 if downloaded {
-                    let _ = fs::remove_file(&pack_path);
+                    remove_pack_download(&pack_path);
                 }
                 println!("{}", serde_json::to_string_pretty(&result?)?);
             }
@@ -1949,19 +1955,45 @@ fn fetch_pack(from: &str) -> Result<(PathBuf, bool)> {
     if !from.starts_with("https://") {
         anyhow::bail!("only https:// URLs are accepted for intel updates");
     }
-    let tmp = std::env::temp_dir().join(format!("usn_intel_{}.usnpack", std::process::id()));
+    let tmp = pack_download_path()?;
     let status = std::process::Command::new("curl")
         .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"])
         .args(["--max-filesize", "67108864", "--max-time", "180", "-o"])
         .arg(&tmp)
         .arg(from)
         .status()
-        .map_err(|e| anyhow::anyhow!("could not run curl ({e}); download the pack yourself and pass --from <file>"))?;
+        .map_err(|e| {
+            remove_pack_download(&tmp);
+            anyhow::anyhow!("could not run curl ({e}); download the pack yourself and pass --from <file>")
+        })?;
     if !status.success() {
-        let _ = fs::remove_file(&tmp);
+        remove_pack_download(&tmp);
         anyhow::bail!("download failed ({status}) from {from}");
     }
     Ok((tmp, true))
+}
+
+/// Where a downloaded pack is written: inside a new directory with a random name, private to
+/// this user (0700 on unix). `create` fails if the name exists, so a planted directory or
+/// symlink cannot redirect the download. The caller removes the directory afterwards.
+fn pack_download_path() -> Result<PathBuf> {
+    let dir = std::env::temp_dir().join(format!("usn_intel_{:032x}", rand::random::<u128>()));
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir)?;
+    Ok(dir.join("pack.usnpack"))
+}
+
+/// Remove the private directory [`pack_download_path`] made for a downloaded pack.
+fn remove_pack_download(pack: &std::path::Path) {
+    if let Some(dir) = pack.parent() {
+        let _ = fs::remove_dir_all(dir);
+    }
 }
 
 /// `usn check`: assess each file, print one JSON report, return the worst exit code.
@@ -2086,6 +2118,17 @@ fn load_or_generate_signer(
 
 fn builtin_intel_key() -> Result<HybridVerifyKey> {
     Ok(serde_json::from_slice(BUILTIN_INTEL_KEY)?)
+}
+
+/// The key `intel apply-pack` verifies against: `--pinned-key`, else the official key built into
+/// usn. Only `--insecure-self-signed` lets a pack be checked against the key it carries itself,
+/// which proves integrity but not who made it.
+fn apply_pack_key(pinned_key: Option<&std::path::Path>, insecure_self_signed: bool) -> Result<Option<HybridVerifyKey>> {
+    match pinned_key {
+        Some(p) => Ok(Some(HybridVerifyKey::load_from_file(p)?)),
+        None if insecure_self_signed => Ok(None),
+        None => Ok(Some(builtin_intel_key()?)),
+    }
 }
 
 fn load_optional_pinned_key(pinned_key: Option<&std::path::Path>) -> Result<Option<HybridVerifyKey>> {
@@ -2519,6 +2562,45 @@ fn run_full_bench() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pack_download_path_is_in_a_fresh_private_dir() {
+        let a = pack_download_path().unwrap();
+        let b = pack_download_path().unwrap();
+        let (da, db) = (a.parent().unwrap().to_path_buf(), b.parent().unwrap().to_path_buf());
+        assert_ne!(da, db, "two downloads share a directory");
+        assert_ne!(da, std::env::temp_dir(), "download goes straight into the shared temp dir");
+        assert!(da.is_dir() && !a.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&da).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        let _ = fs::remove_dir_all(&da);
+        let _ = fs::remove_dir_all(&db);
+    }
+
+    #[test]
+    fn apply_pack_refuses_self_signed_pack_without_explicit_flag() {
+        // A pack signed by any fresh key carries that key; it must not vouch for itself.
+        let dir = std::env::temp_dir().join(format!("usn_apply_pack_test_{:032x}", rand::random::<u128>()));
+        fs::create_dir(&dir).unwrap();
+        let pack = dir.join("self.usnpack");
+        let src = UsnDatabase::open_in_memory().unwrap();
+        let signer = HybridSigningKeypair::generate().unwrap();
+        export_offline_update_pack_with(&src, None, "self-made", &pack, &signer, PackRelease::default()).unwrap();
+
+        let key = apply_pack_key(None, false).unwrap();
+        let mut db = UsnDatabase::open_in_memory().unwrap();
+        let err = apply_offline_update_pack_checked(&pack, &mut db, None, key.as_ref(), None, Utc::now());
+        assert!(err.is_err(), "self-signed pack applied without --insecure-self-signed");
+
+        let key = apply_pack_key(None, true).unwrap();
+        let mut db = UsnDatabase::open_in_memory().unwrap();
+        let ok = apply_offline_update_pack_checked(&pack, &mut db, None, key.as_ref(), None, Utc::now());
+        assert!(ok.is_ok(), "{ok:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn builtin_intel_key_is_the_published_key() {
