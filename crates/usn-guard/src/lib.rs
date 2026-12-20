@@ -130,6 +130,29 @@ impl std::ops::Deref for Incidents {
 
 /// Start the real-time Usulnyuk Guardian daemon.
 pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
+    run_guard_until(cfg, &AtomicBool::new(false))
+}
+
+static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn request_stop(_sig: libc::c_int) {
+    STOP_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+/// Make SIGTERM and SIGINT ask the guard to stop instead of killing it, so a service manager
+/// stop still gets the final trap sweep and the summary. Pass the flag to [`run_guard_until`].
+pub fn stop_on_termination_signals() -> &'static AtomicBool {
+    #[cfg(unix)]
+    // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
+    unsafe {
+        libc::signal(libc::SIGTERM, request_stop as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        libc::signal(libc::SIGINT, request_stop as extern "C" fn(libc::c_int) as libc::sighandler_t);
+    }
+    &STOP_REQUESTED
+}
+
+/// [`run_guard`] that also ends, after the final trap sweep, once `stop` is set.
+pub fn run_guard_until(cfg: GuardConfig, stop: &AtomicBool) -> anyhow::Result<GuardRunSummary> {
     // STEP 0 (MOST CRITICAL): Protect Ourselves First & Apply Real OS CPU/Disk I/O Throttling!
     let harden = harden_process_memory(cfg.deny_debugger_attach)?;
     let _prio = apply_low_interference_priority(10);
@@ -207,14 +230,12 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
     let mut needs_resync = true;
 
     loop {
-        if let Some(limit) = cfg.duration {
-            if started.elapsed() >= limit {
-                // Final trap verification sweep before graceful exit so coalesced OS events never slip past
-                if cfg.deploy_hwn_traps {
-                    record_trap_sweep(&cfg, db_conn.as_ref(), &mut alerted_traps, &mut incidents);
-                }
-                break;
+        if stop.load(Ordering::SeqCst) || cfg.duration.is_some_and(|limit| started.elapsed() >= limit) {
+            // Final trap verification sweep before graceful exit so coalesced OS events never slip past
+            if cfg.deploy_hwn_traps {
+                record_trap_sweep(&cfg, db_conn.as_ref(), &mut alerted_traps, &mut incidents);
             }
+            break;
         }
 
         if needs_resync && !root_missing {
@@ -1269,6 +1290,26 @@ mod tests {
         fs::remove_file(&trap).unwrap();
         assert!(!is_own_fresh_trap_write(&hashes, &trap, now));
         assert!(!is_own_fresh_trap_write(&hashes, &base.join("USN_CANARY_unlisted.txt"), now));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sigterm_stops_an_unbounded_guard_with_a_summary() {
+        let base = test_base("sigterm");
+        let mut cfg = quiet_cfg(&base);
+        cfg.duration = None;
+        let stop = stop_on_termination_signals();
+        let killer = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            // SAFETY: raise(3) with a signal whose handler only stores an atomic.
+            unsafe { libc::raise(libc::SIGTERM) };
+        });
+        let t0 = Instant::now();
+        let summary = run_guard_until(cfg, stop).unwrap();
+        killer.join().unwrap();
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+        assert_eq!(summary.watch_dir, base.display().to_string());
         let _ = fs::remove_dir_all(&base);
     }
 

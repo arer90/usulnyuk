@@ -29,7 +29,7 @@ use usn_db::UsnDatabase;
 use usn_governor::WorkloadGovernor;
 use usn_guard::{
     linux_fanotify::probe_fanotify_capability,
-    run_guard,
+    run_guard, run_guard_until, stop_on_termination_signals,
     webhook::{send_webhook_alert, WebhookConfig, WebhookFormat},
     GuardConfig, GuardIncident, GuardMode,
 };
@@ -1615,7 +1615,7 @@ fn main() -> Result<()> {
                     .filter(|t| !t.trim().is_empty()),
                 min_severity: alert_min_severity,
             });
-            let summary = run_guard(GuardConfig {
+            let summary = run_guard_until(GuardConfig {
                 watch_dir: watch,
                 mode: m,
                 deploy_hwn_traps: !no_traps,
@@ -1627,7 +1627,7 @@ fn main() -> Result<()> {
                 alert_webhook: webhook_cfg,
                 deny_debugger_attach: false,
                 duration: duration_secs.map(Duration::from_secs),
-            })?;
+            }, stop_on_termination_signals())?;
             println!("{}", serde_json::to_string_pretty(&summary)?);
         }
         Commands::Top {
