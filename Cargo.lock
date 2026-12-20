@@ -1542,6 +1542,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "usn-ffi"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "usn-sbk",
+]
+
+[[package]]
 name = "usn-governor"
 version = "0.3.0"
 dependencies = [

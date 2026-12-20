@@ -33,6 +33,12 @@ jobs:
         run: |
           cargo test --workspace
           cargo test -p usn-cli --no-default-features
+      - name: C API and Python binding
+        shell: bash
+        run: |
+          cargo build --profile ffi -p usn-ffi
+          PY=python3; command -v python3 >/dev/null || PY=python
+          "$PY" -I bindings/python/test_usulnyuk.py
       - name: Release Build & Purple-Team Drill (12/12 MITRE + OWASP AI)
         shell: bash
         run: |

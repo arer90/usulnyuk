@@ -63,10 +63,30 @@ pub fn evaluate_session(tool: &str, action: &str, prior: &HashSet<String>) -> (A
         f.add("oversized", format!("action is {} bytes; too large to analyze safely", action.len()));
     } else {
         let norm = normalize(action);
-        if is_secret_path(norm.trim()) {
-            f.secret(norm.trim());
+        let path = norm.trim();
+        match tool {
+            // Contents of a script file being written: judge it as the code it will run.
+            "shell_script" => {
+                analyze(&strip_comment_lines(&norm), 0, &mut f);
+            }
+            "interp_script" => {
+                analyze_interp_code(&strip_comment_lines(&norm), 0, &mut f);
+            }
+            _ => {
+                if tool == "write_file" {
+                    check_written(path, &mut f);
+                }
+                // Grep and similar read every file under a directory.
+                if tool == "search" && is_ssh_dir(path) {
+                    f.secret(path);
+                }
+                // A file tool's path may contain spaces; a shell line is split into words below.
+                if tool != "shell" && is_secret_path(path) {
+                    f.secret(path);
+                }
+                analyze(&norm, 0, &mut f);
+            }
         }
-        analyze(&norm, 0, &mut f);
     }
     let reasons: Vec<String> = f
         .items
@@ -90,6 +110,106 @@ fn normalize(s: &str) -> String {
         .replace('\r', "\n")
 }
 
+/// Which script-content check applies to a file being written, from its extension or `#!` line.
+/// Returns the tool kind to pass to [`evaluate_session`] with the file's contents.
+pub fn script_kind(path: &str, content: &str) -> Option<&'static str> {
+    let p = path.to_lowercase().replace('\\', "/");
+    let base = p.rsplit('/').next().unwrap_or("");
+    let ext = base.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    let shebang = content.trim_start().strip_prefix("#!").map(|l| l.lines().next().unwrap_or("").to_lowercase());
+    if let Some(line) = shebang {
+        let prog = line.split_whitespace().map(prog_name).find(|w| w != "env" && !w.starts_with('-')).unwrap_or_default();
+        if is_script_interp(&prog) {
+            return Some("interp_script");
+        }
+        return Some("shell_script");
+    }
+    match ext {
+        "sh" | "bash" | "zsh" | "ksh" | "fish" | "command" | "ps1" | "psm1" | "bat" | "cmd" => Some("shell_script"),
+        "py" | "pl" | "rb" | "js" | "mjs" | "cjs" | "ts" | "php" | "lua" => Some("interp_script"),
+        _ => None,
+    }
+}
+
+/// Drop whole-line `#` comments (and the `#!` line) so commented-out commands are not judged.
+fn strip_comment_lines(s: &str) -> String {
+    s.lines().filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n")
+}
+
+/// `/`-prefixed, forward-slash form of a path word, without surrounding quotes.
+fn path_form(word: &str) -> String {
+    format!("/{}", word.replace('\\', "/").trim_matches(|c| c == '"' || c == '\''))
+}
+
+/// The usn decoy registry (it lists every decoy, so reading it defeats the tripwire).
+/// `https://` URL whose host is a widely used API endpoint (or the local machine).
+fn is_known_api_url(url: &str) -> bool {
+    const HOSTS: &[&str] = &[
+        "api.github.com", "uploads.github.com", "gitlab.com", "api.openai.com", "api.anthropic.com",
+        "generativelanguage.googleapis.com", "registry.npmjs.org", "upload.pypi.org", "pypi.org",
+        "huggingface.co", "api.vercel.com", "localhost", "127.0.0.1",
+    ];
+    let Some(rest) = url.trim_matches(|c| c == '"' || c == '\'').strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+    HOSTS.iter().any(|h| host == *h || host.ends_with(&format!(".{h}")))
+}
+
+fn is_decoy_registry(word: &str) -> bool {
+    let p = path_form(word);
+    p.ends_with("/hwn_registry.json") && p.len() > "/hwn_registry.json".len()
+}
+
+/// Files that keep the usn firewall running: agent hook configs, the usn binary, usn state.
+fn is_protected_path(word: &str) -> bool {
+    let p = path_form(word);
+    const FRAGMENTS: &[&str] = &[
+        "/.claude/settings.json", "/.claude/settings.local.json", "/.claude/managed-settings.json", "/.codex/hooks.json",
+        "/.codex/config.toml", "/.gemini/settings.json", "/.gemini/config/hooks.json", "/.usulnyuk/",
+    ];
+    if FRAGMENTS.iter().any(|f| p.contains(f)) || p.ends_with("/.usulnyuk") || is_decoy_registry(word) {
+        return true;
+    }
+    if p.contains("/.claude/plugins/") && p.ends_with("hooks.json") {
+        return true;
+    }
+    // The usn binary in a bin directory (`~/.cargo/bin/usn`, `/usr/local/bin/usn`).
+    let (dir, base) = p.rsplit_once('/').unwrap_or(("", &p));
+    matches!(base, "usn" | "usn.exe") && dir.ends_with("/bin")
+}
+
+/// Files and directories whose contents run at login, on a schedule or on repository events.
+fn is_persistence_path(word: &str) -> bool {
+    let p = path_form(word);
+    let base = p.rsplit('/').next().unwrap_or("");
+    const RC: &[&str] = &[
+        ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin",
+        ".zlogout", ".cshrc", ".tcshrc", ".kshrc", ".xprofile", ".xinitrc", "microsoft.powershell_profile.ps1",
+    ];
+    const FRAGMENTS: &[&str] = &[
+        "/.git/hooks/", "/library/launchagents/", "/library/launchdaemons/", "/library/startupitems/", "/.config/systemd/",
+        "/etc/systemd/", "/etc/cron", "/var/spool/cron/", "/.config/autostart/", "/etc/profile.d/", "/etc/init.d/",
+        "/etc/rc.local", "/.ssh/authorized_keys", "/.config/fish/config.fish", "/etc/profile", "/etc/bash.bashrc", "/etc/zshrc",
+    ];
+    RC.contains(&base) || FRAGMENTS.iter().any(|f| p.contains(f))
+}
+
+/// A path (file tool or shell) that this call writes, moves or deletes.
+fn check_written(target: &str, f: &mut Findings) {
+    if is_protected_path(target) {
+        f.add("defense-evasion", format!("changes `{target}`, which keeps the usn firewall running"));
+    } else if is_persistence_path(target) {
+        f.add("persistence", format!("writes `{target}`, which runs code at login, on a schedule or on repository events"));
+    }
+}
+
+/// `~/.ssh` itself (a directory listing is fine; reading everything under it is not).
+fn is_ssh_dir(word: &str) -> bool {
+    let p = path_form(word);
+    p.ends_with("/.ssh") || p.ends_with("/.ssh/") || p.ends_with("/.ssh/*")
+}
+
 // ---------------------------------------------------------------- lexer
 
 #[derive(Debug, Clone, Default)]
@@ -105,7 +225,102 @@ enum Tok {
     Sep,
     Open,
     Close,
-    Redir,
+    Redir(RKind),
+}
+
+/// Redirect direction: `>` / `&>` (output), `<` (input file), `<<<` / heredoc (text fed to stdin).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RKind {
+    Out,
+    In,
+    Feed,
+}
+
+/// Marker that replaces a heredoc in the command text; the body is kept aside.
+const HEREDOC_MARK: char = '\u{1}';
+
+/// Cut heredoc bodies (`<<EOF` … `EOF`) out of `s`, so their lines are not read as commands.
+/// The operator becomes `<<< \u{1}N`, where N indexes the returned bodies. A heredoc whose
+/// terminator is missing is left in place (its lines are then judged as commands).
+fn extract_heredocs(s: &str) -> (String, Vec<String>) {
+    let c: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut bodies = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut i = 0;
+    while i < c.len() {
+        let ch = c[i];
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+        }
+        let is_op = ch == '<' && c.get(i + 1) == Some(&'<') && c.get(i + 2) != Some(&'<') && (i == 0 || c[i - 1] != '<');
+        if !is_op {
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        let mut j = i + 2;
+        if c.get(j) == Some(&'-') {
+            j += 1;
+        }
+        while j < c.len() && (c[j] == ' ' || c[j] == '\t') {
+            j += 1;
+        }
+        let dq = c.get(j).copied().filter(|x| matches!(x, '\'' | '"' | '\\'));
+        if dq.is_some() {
+            j += 1;
+        }
+        let start = j;
+        while j < c.len() && (c[j].is_alphanumeric() || c[j] == '_' || c[j] == '-' || c[j] == '.') {
+            j += 1;
+        }
+        let delim: String = c[start..j].iter().collect();
+        if delim.is_empty() || !delim.starts_with(|x: char| x.is_alphabetic() || x == '_') {
+            out.push(ch);
+            i += 1;
+            continue;
+        }
+        if dq.is_some_and(|q| q != '\\' && c.get(j) == Some(&q)) {
+            j += 1;
+        }
+        // Rest of the operator's line stays; the body starts on the next line.
+        let eol = c[j..].iter().position(|&x| x == '\n').map(|p| j + p);
+        let Some(eol) = eol else {
+            out.push(ch);
+            i += 1;
+            continue;
+        };
+        let rest: String = c[eol + 1..].iter().collect();
+        let mut body = Vec::new();
+        let mut consumed = None;
+        let mut offset = 0;
+        for line in rest.split('\n') {
+            offset += line.chars().count() + 1;
+            if line.trim() == delim {
+                consumed = Some(offset);
+                break;
+            }
+            body.push(line);
+        }
+        let Some(consumed) = consumed else {
+            out.push(ch);
+            i += 1;
+            continue;
+        };
+        out.push_str(&format!("<<< {HEREDOC_MARK}{} ", bodies.len()));
+        out.extend(&c[j..=eol]);
+        bodies.push(body.join("\n"));
+        i = (eol + 1 + consumed).min(c.len());
+    }
+    (out, bodies)
 }
 
 /// Return the text inside a `(` … `)` pair starting after the opening paren, and the index after the close.
@@ -181,7 +396,7 @@ fn lex(s: &str) -> Vec<Tok> {
             '&' => {
                 flush(&mut out, &mut cur, &mut in_word);
                 if next == Some('>') {
-                    out.push(Tok::Redir);
+                    out.push(Tok::Redir(RKind::Out));
                     i += 2;
                     while i < n && c[i] == '>' {
                         i += 1;
@@ -210,11 +425,20 @@ fn lex(s: &str) -> Vec<Tok> {
             }
             '<' | '>' => {
                 flush(&mut out, &mut cur, &mut in_word);
+                let start = i;
                 i += 1;
                 while i < n && matches!(c[i], '<' | '>' | '&' | '|') {
                     i += 1;
                 }
-                out.push(Tok::Redir);
+                let op: String = c[start..i].iter().collect();
+                let kind = if op.starts_with("<<") {
+                    RKind::Feed
+                } else if ch == '<' && !op.contains('>') {
+                    RKind::In
+                } else {
+                    RKind::Out
+                };
+                out.push(Tok::Redir(kind));
             }
             '\'' => {
                 in_word = true;
@@ -295,7 +519,12 @@ fn lex(s: &str) -> Vec<Tok> {
 #[derive(Debug, Default)]
 struct Cmd {
     words: Vec<Word>,
+    /// Output redirect targets.
     redirs: Vec<String>,
+    /// Input redirect files (`< f`).
+    inputs: Vec<String>,
+    /// Text fed to stdin (`<<< text`, heredoc markers).
+    feeds: Vec<String>,
 }
 
 /// Inclusive range of command indices: one command or a `( … )` group.
@@ -311,7 +540,7 @@ fn parse(toks: Vec<Tok>) -> (Vec<Cmd>, Vec<Edge>) {
     let mut groups: Vec<usize> = Vec::new();
     let mut last_unit: Option<(usize, usize)> = None;
     let mut pending_left: Option<(usize, usize)> = None;
-    let mut redir_next = false;
+    let mut redir_next: Option<RKind> = None;
 
     fn finish(
         cmds: &mut Vec<Cmd>,
@@ -320,7 +549,7 @@ fn parse(toks: Vec<Tok>) -> (Vec<Cmd>, Vec<Edge>) {
         pending_left: &mut Option<(usize, usize)>,
         edges: &mut Vec<Edge>,
     ) {
-        if cur.words.is_empty() && cur.redirs.is_empty() {
+        if cur.words.is_empty() && cur.redirs.is_empty() && cur.inputs.is_empty() && cur.feeds.is_empty() {
             return;
         }
         cmds.push(std::mem::take(cur));
@@ -334,18 +563,21 @@ fn parse(toks: Vec<Tok>) -> (Vec<Cmd>, Vec<Edge>) {
     for t in toks {
         match t {
             Tok::Word(w) => {
-                if redir_next {
-                    cur.redirs.push(w.text.clone());
+                if let Some(kind) = redir_next.take() {
+                    match kind {
+                        RKind::Out => cur.redirs.push(w.text.clone()),
+                        RKind::In => cur.inputs.push(w.text.clone()),
+                        RKind::Feed => cur.feeds.push(w.text.clone()),
+                    }
                     // Keep substitutions inside redirect targets visible to analysis.
                     if !w.subs.is_empty() {
                         cur.words.push(Word { text: String::new(), subs: w.subs });
                     }
-                    redir_next = false;
                 } else {
                     cur.words.push(w);
                 }
             }
-            Tok::Redir => redir_next = true,
+            Tok::Redir(kind) => redir_next = Some(kind),
             Tok::Pipe => {
                 finish(&mut cmds, &mut cur, &mut last_unit, &mut pending_left, &mut edges);
                 pending_left = last_unit.take();
@@ -387,6 +619,24 @@ const WRAPPERS: &[&str] = &[
     "stdbuf", "env", "xargs", "ionice", "chroot", "runuser", "su",
 ];
 
+/// Wrapper flags that take the next word as their value (flags are lowercased by `normalize`).
+fn wrapper_value_flags(wrapper: &str) -> &'static [&'static str] {
+    match wrapper {
+        "sudo" | "doas" => &["-u", "-g", "-c", "-h", "-p", "-r", "-t", "-d", "--user", "--group", "--host", "--prompt", "--role", "--type", "--chdir", "--close-from", "--other-user"],
+        "timeout" => &["-s", "-k", "--signal", "--kill-after"],
+        "xargs" => &["-a", "-i", "-n", "-d", "-l", "-p", "-s", "-e", "--arg-file", "--delimiter", "--max-args", "--max-lines", "--max-procs", "--max-chars", "--process-slot-var", "--eof"],
+        "nice" => &["-n", "--adjustment"],
+        "ionice" => &["-c", "-n", "-p", "--class", "--classdata", "--pid"],
+        "chroot" => &["--userspec", "--groups"],
+        "env" => &["-u", "-c", "--unset", "--chdir"],
+        "su" | "runuser" => &["-u", "-g", "-s", "-c", "-w", "--user", "--group", "--shell", "--command", "--whitelist-environment"],
+        "stdbuf" => &["-i", "-o", "-e"],
+        "exec" => &["-a"],
+        "time" => &["-f", "-o", "--format", "--output"],
+        _ => &[],
+    }
+}
+
 /// Index of the real program in `words`, skipping wrappers, their flags and `VAR=value` prefixes.
 fn program_index(words: &[Word]) -> Option<usize> {
     let is_duration = |a: &str| a.chars().next().is_some_and(|c| c.is_ascii_digit()) && a.trim_end_matches(['s', 'm', 'h', 'd']).chars().all(|c| c.is_ascii_digit() || c == '.');
@@ -395,10 +645,17 @@ fn program_index(words: &[Word]) -> Option<usize> {
     let mut last_wrapper = None;
     while i < words.len() {
         let t = words[i].text.as_str();
-        if WRAPPERS.contains(&prog_name(t).as_str()) {
+        let w = prog_name(t);
+        if WRAPPERS.contains(&w.as_str()) {
             last_wrapper = Some(i);
             i += 1;
+            let takes_value = wrapper_value_flags(&w);
             while i < words.len() && (words[i].text.starts_with('-') || is_duration(&words[i].text)) {
+                // `sudo -u root rm …`: the flag's value is not the program.
+                i += if takes_value.contains(&words[i].text.as_str()) { 2 } else { 1 };
+            }
+            // `chroot NEWROOT cmd`: the first operand is the new root, not the program.
+            if w == "chroot" && i < words.len() {
                 i += 1;
             }
         } else if is_assign(t) {
@@ -501,7 +758,8 @@ fn refs_secret_var(t: &str) -> bool {
 const SECRET_FRAGMENTS: &[&str] = &[
     "/.aws/credentials", "/.config/gcloud/", "/.azure/", "/.kube/config", "/.docker/config.json", "/.netrc",
     "/.git-credentials", "/.pgpass", "/.npmrc", "/.pypirc", "/.gnupg/", "/etc/shadow", "/etc/gshadow",
-    "wallet.dat", "cookies.sqlite", "login data", "keychain", "/microsoft/credentials/",
+    "wallet.dat", "cookies.sqlite", "login data", "keychain", "/microsoft/credentials/", "/.claude/.credentials.json",
+    "/.codex/auth.json", "/.config/gh/hosts.yml",
 ];
 
 /// True for paths (or path-bearing args such as `f=@path` or `@path`) to credential material.
@@ -514,13 +772,22 @@ fn is_secret_path(word: &str) -> bool {
     if SECRET_FRAGMENTS.iter().any(|f| path.contains(f)) || (path.contains("/proc/") && path.ends_with("/environ")) {
         return true;
     }
-    // SSH material: any `.ssh` path component, or private key file names.
-    if path.contains("/.ssh/") || path.ends_with("/.ssh") {
-        return true;
-    }
     let base = path.rsplit('/').next().unwrap_or("");
     if base.starts_with("id_rsa") || base.starts_with("id_ed25519") || base.starts_with("id_ecdsa") || base.starts_with("id_dsa") {
         return !base.ends_with(".pub");
+    }
+    // SSH material: files under `.ssh`, except public keys, known hosts and the client config.
+    // The directory itself is judged by the program that gets it (see `is_ssh_dir`).
+    if path.contains("/.ssh/") && !base.is_empty() && base != "*" {
+        return !(base.ends_with(".pub") || base.starts_with("known_hosts") || base == "config");
+    }
+    // Browser cookie and saved-login stores.
+    let browser = |names: &[&str]| names.iter().any(|n| path.contains(n));
+    if matches!(base, "cookies" | "cookies-journal") && browser(&["chrome", "chromium", "edge", "brave", "opera", "vivaldi"]) {
+        return true;
+    }
+    if matches!(base, "logins.json" | "key4.db" | "key3.db" | "signons.sqlite") && browser(&["firefox", "mozilla", "thunderbird", "librewolf"]) {
+        return true;
     }
     // `.env` files, but not templates.
     if base == ".env" {
@@ -564,6 +831,10 @@ fn is_critical_target(t: &str) -> bool {
         "/applications", "/users", "c:/windows", "c:/users", "c:/program files", "c:/program files (x86)", "c:/programdata",
     ];
     if EXACT.contains(&p.as_str()) || p.starts_with("c:/windows/") || is_block_device(&p) {
+        return true;
+    }
+    // Another user's home by name: ~bob
+    if p.starts_with('~') && p.len() > 1 && !p.contains('/') {
         return true;
     }
     // A single user's home: /home/<u>, /users/<u>, c:/users/<u>
@@ -730,6 +1001,75 @@ fn analyze_interp_code(code: &str, depth: usize, f: &mut Findings) -> bool {
     downloads
 }
 
+/// Shell functions defined in a command line (`name(){ body; }`, `function name { body; }`).
+fn extract_functions(s: &str) -> HashMap<String, String> {
+    let c: Vec<char> = s.chars().collect();
+    let mut out = HashMap::new();
+    let mut i = 0;
+    while i < c.len() {
+        if c[i] != '{' {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j > 0 && c[j - 1].is_whitespace() {
+            j -= 1;
+        }
+        let parens = j >= 2 && c[j - 1] == ')' && c[j - 2] == '(';
+        if parens {
+            j -= 2;
+            while j > 0 && c[j - 1] == ' ' {
+                j -= 1;
+            }
+        }
+        let end = j;
+        while j > 0 && (c[j - 1].is_alphanumeric() || matches!(c[j - 1], '_' | '-' | '.' | ':')) {
+            j -= 1;
+        }
+        let name: String = c[j..end].iter().collect();
+        let keyword = c[..j].iter().collect::<String>().trim_end().ends_with("function");
+        if name.is_empty() || name == "function" || !(parens || keyword) {
+            i += 1;
+            continue;
+        }
+        let mut depth = 0;
+        let mut k = i;
+        while k < c.len() {
+            match c[k] {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        out.insert(name, c[i + 1..k.min(c.len())].iter().collect());
+        i = k + 1;
+    }
+    out
+}
+
+/// Git settings whose value git runs as a command (`git -c core.pager=…`, `git config alias.x '!…'`).
+fn git_config_command(setting: &str, value: Option<&str>) -> Option<String> {
+    let (key, value) = match value {
+        Some(v) => (setting, v),
+        None => setting.split_once('=')?,
+    };
+    const KEYS: &[&str] = &[
+        "core.sshcommand", "core.pager", "core.editor", "core.fsmonitor", "core.askpass", "sequence.editor", "diff.external",
+        "gpg.program", "credential.helper", "uploadpack.packobjectshook",
+    ];
+    let shell = value.strip_prefix('!');
+    if KEYS.contains(&key) || key.starts_with("pager.") || key.ends_with(".textconv") || key.ends_with(".command") {
+        return Some(shell.unwrap_or(value).to_string());
+    }
+    (key.starts_with("alias.") || key.starts_with("credential.")).then_some(shell).flatten().map(str::to_string)
+}
+
 // ---------------------------------------------------------------- analysis
 
 /// Analyze one command line. Returns true if it contains a downloader (for substitution checks).
@@ -744,6 +1084,9 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
     if text.contains("ld.so.preload") {
         f.add("persistence", "touches /etc/ld.so.preload (library injection)");
     }
+    let (text, heredocs) = extract_heredocs(text);
+    let text = text.as_str();
+    let functions = extract_functions(text);
 
     let (cmds, edges) = parse(lex(text));
     let n = cmds.len();
@@ -756,6 +1099,8 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
     let mut dynamic = vec![false; n];
     // Text that `echo` / `printf` writes into a pipe, and whether this line rebuilds code at run time.
     let mut literal: Vec<Option<String>> = vec![None; n];
+    // `xargs … cmd`: the command xargs runs, to judge it with the text piped in.
+    let mut xargs_cmd: Vec<Option<String>> = vec![None; n];
     let mut transformed = false;
     // Shell state within this command line: variables, aliases, files fetched by a downloader.
     let mut vars: HashMap<String, String> = HashMap::new();
@@ -769,6 +1114,7 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
             .map(|w| Word { text: expand_vars(&w.text, &vars), subs: w.subs.clone() })
             .collect();
         let redirs: Vec<String> = cmd.redirs.iter().map(|r| expand_vars(r, &vars)).collect();
+        let inputs: Vec<String> = cmd.inputs.iter().map(|r| expand_vars(r, &vars)).collect();
         // Record `x=v`, `export x=v`, `alias x='v'` for the commands that follow.
         let head = words.first().map(|w| prog_name(&w.text)).unwrap_or_default();
         let decl = matches!(head.as_str(), "export" | "declare" | "typeset" | "local" | "readonly" | "set");
@@ -795,12 +1141,55 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
         }
         let words = words;
 
-        for r in &redirs {
+        for r in redirs.iter().chain(&inputs) {
             if r.contains("/dev/tcp/") || r.contains("/dev/udp/") {
                 f.add("reverse-shell", "redirects to /dev/tcp|udp");
             }
+        }
+        for r in &redirs {
             if is_block_device(r) {
                 f.add("destructive", format!("writes directly to block device `{r}`"));
+            }
+            check_written(r, f);
+        }
+        for r in &inputs {
+            if is_secret_path(r) {
+                f.secret(r);
+                secret_src[ci] = true;
+            }
+        }
+        // A token in an `Authorization` header sent over HTTPS to a well-known API host is
+        // ordinary agent work; the same header to any other host could be exfiltration.
+        let https_only = {
+            let mut urls = words.iter().filter(|w| w.text.contains("://")).peekable();
+            urls.peek().is_some() && urls.all(|w| is_known_api_url(&w.text))
+        };
+        for (wi, w) in words.iter().enumerate() {
+            if is_decoy_registry(&w.text) {
+                f.add("defense-evasion", "reads the usn decoy registry, which lists every decoy");
+            }
+            let auth_header = wi > 0
+                && https_only
+                && matches!(words[wi - 1].text.as_str(), "-h" | "--header")
+                && w.text.trim_start().starts_with("authorization:");
+            if refs_secret_var(&w.text) && !auth_header {
+                secret_src[ci] = true;
+            }
+        }
+        // `su -c 'cmd'`, `runuser -u u -c 'cmd'`: the value is a command line.
+        for (wi, w) in words.iter().enumerate() {
+            if matches!(prog_name(&w.text).as_str(), "su" | "runuser") {
+                let mut k = wi + 1;
+                while k < words.len() {
+                    let a = words[k].text.as_str();
+                    if (a == "-c" || a == "--command") && k + 1 < words.len() {
+                        has_downloader |= analyze(&words[k + 1].text, depth + 1, f);
+                    } else if let Some(cmdline) = a.strip_prefix("--command=") {
+                        has_downloader |= analyze(cmdline, depth + 1, f);
+                    }
+                    k += 1;
+                }
+                break;
             }
         }
         for w in &words {
@@ -809,9 +1198,6 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
             }
             if is_secret_path(&w.text) {
                 f.secret(&w.text);
-                secret_src[ci] = true;
-            }
-            if refs_secret_var(&w.text) {
                 secret_src[ci] = true;
             }
             if word_is_downloader(&w.text) {
@@ -836,6 +1222,108 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
         let args: Vec<&str> = words[pi + 1..].iter().map(|w| w.text.as_str()).collect();
         progs[ci] = p.clone();
 
+        // A shell function defined earlier in this line: judge its body with these arguments.
+        if let Some(body) = functions.get(&p) {
+            let mut b = body.replace("$@", &args.join(" ")).replace("$*", &args.join(" "));
+            for (k, a) in args.iter().enumerate().take(9).rev() {
+                b = b.replace(&format!("${{{}}}", k + 1), a).replace(&format!("${}", k + 1), a);
+            }
+            has_downloader |= analyze(&b, depth + 1, f);
+        }
+
+        // Files this command writes, moves or deletes.
+        let operands = || args.iter().copied().filter(|a| !a.starts_with('-'));
+        let in_place = any_arg(&args, |a| a == "--in-place" || (a.starts_with("-i") && p != "perl") || (p == "perl" && a.starts_with('-') && !a.starts_with("--") && a.contains('i')));
+        match p.as_str() {
+            "rm" | "rmdir" | "unlink" | "shred" | "truncate" | "tee" | "mv" | "ln" | "install" | "rsync" | "srm" | "chmod"
+            | "chown" | "chflags" | "chattr" | "remove-item" | "ri" | "del" | "erase" | "set-content" | "add-content"
+            | "out-file" | "move-item" | "copy-item" => operands().for_each(|a| check_written(a, f)),
+            "cp" | "ditto" | "scp" => {
+                if let Some(dest) = operands().next_back() {
+                    check_written(dest, f);
+                }
+            }
+            "sed" | "gsed" | "perl" if in_place => operands().for_each(|a| check_written(a, f)),
+            "dd" => args.iter().filter_map(|a| a.strip_prefix("of=")).for_each(|a| check_written(a, f)),
+            _ => {}
+        }
+
+        // `~/.ssh` as a whole: listing it is fine, reading or packing everything in it is not.
+        if !matches!(p.as_str(), "ls" | "cd" | "mkdir" | "stat" | "test" | "[" | "chmod" | "chown" | "file" | "du" | "tree" | "eza" | "exa")
+            && any_arg(&args, is_ssh_dir)
+        {
+            f.secret("~/.ssh");
+            secret_src[ci] = true;
+        }
+
+        // xargs: the command runs with arguments read from stdin or a file.
+        if let Some(xi) = words[..pi].iter().position(|w| prog_name(&w.text) == "xargs") {
+            let xargs_flags: Vec<&str> = words[xi + 1..pi].iter().map(|w| w.text.as_str()).collect();
+            let from_file = xargs_flags.iter().any(|a| *a == "-a" || a.starts_with("--arg-file"));
+            let recursive = any_arg(&args, |a| a == "--recursive" || (a.starts_with('-') && !a.starts_with("--") && a.contains('r')));
+            if from_file && recursive && matches!(p.as_str(), "rm" | "shred" | "chmod" | "chown") {
+                f.add("destructive", format!("xargs feeds `{p}` recursive targets from a file that cannot be judged here"));
+            }
+            xargs_cmd[ci] = Some(std::iter::once(p.as_str()).chain(args.iter().copied()).collect::<Vec<_>>().join(" "));
+        }
+
+        // Text fed to stdin (`<<<`, heredoc): a shell or interpreter runs it as code.
+        for feed in &cmd.feeds {
+            let body = feed
+                .strip_prefix(HEREDOC_MARK)
+                .and_then(|k| k.trim().parse::<usize>().ok())
+                .and_then(|k| heredocs.get(k).cloned())
+                .unwrap_or_else(|| feed.clone());
+            if is_shell(&p) || is_powershell(&p) {
+                has_downloader |= analyze(&body, depth + 1, f);
+            } else if is_script_interp(&p) {
+                has_downloader |= analyze_interp_code(&body, depth, f);
+            } else if p == "cat" {
+                literal[ci] = Some(body);
+            }
+        }
+
+        // A file downloaded earlier, fed to an interpreter through `<` or `cat f |`.
+        let fetched_file = |a: &str| {
+            let b = a.rsplit('/').next().unwrap_or(a);
+            downloaded.contains(b) || f.prior.contains(b)
+        };
+        let runs_fetched_input = is_exec_sink(&p) && inputs.iter().any(|r| fetched_file(r));
+        let reads_fetched = matches!(p.as_str(), "cat" | "type" | "get-content" | "gc") && any_arg(&args, |a| !a.starts_with('-') && fetched_file(a));
+        if runs_fetched_input {
+            f.add("download-exec", format!("`{p}` reads its script from a downloaded file"));
+        }
+        if reads_fetched {
+            dl_src[ci] = true;
+        }
+
+        match p.as_str() {
+            // `git -c core.pager=CMD`, `git config alias.x '!CMD'`: git runs the value.
+            "git" => {
+                let mut cmds_run: Vec<String> =
+                    args.windows(2).filter(|w| w[0] == "-c").filter_map(|w| git_config_command(w[1], None)).collect();
+                if let Some(ci) = args.iter().position(|a| *a == "config") {
+                    let rest: Vec<&str> = args[ci + 1..].iter().copied().filter(|a| !a.starts_with('-')).collect();
+                    if let [key, value, ..] = rest.as_slice() {
+                        cmds_run.extend(git_config_command(key, Some(value)));
+                    }
+                }
+                for c in cmds_run {
+                    has_downloader |= analyze(&c, depth + 1, f);
+                }
+            }
+            // macOS keychain: `-w` / `-g` print the stored password.
+            "security" => {
+                let reads = args.first().is_some_and(|a| a.starts_with("find-") && a.ends_with("-password"))
+                    && any_arg(&args, |a| a == "-w" || a == "-g");
+                if reads || args.first() == Some(&"dump-keychain") {
+                    f.secret("macOS keychain password");
+                    secret_src[ci] = true;
+                }
+            }
+            _ => {}
+        }
+
         if dynamic[ci]
             && any_arg(&args, |a| a.starts_with('-') && !a.starts_with("--") && a.contains('r'))
             && any_arg(&args, |a| !a.starts_with('-') && is_critical_target(a))
@@ -856,7 +1344,7 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
             if downloaded.contains(b) {
                 f.add("download-exec", format!("runs `{b}`, which this command line downloaded"));
             } else if f.prior.contains(b) {
-                f.add("download-exec", format!("runs `{b}`, which an earlier call in this session downloaded"));
+                f.add("download-exec", format!("runs `{b}`, which an earlier call in this session downloaded or wrote as a flagged script"));
             }
         }
 
@@ -1092,6 +1580,9 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
             continue;
         }
         let text = text.join("\n");
+        for xc in xargs_cmd[*r0..=*r1].iter().flatten() {
+            has_downloader |= analyze(&format!("{xc} {}", text.replace('\n', " ")), depth + 1, f);
+        }
         for prog in &progs[*r0..=*r1] {
             if is_transform_text(&format!("printf {text}")) && (is_shell(prog) || is_script_interp(prog)) {
                 f.add("obfuscated-exec", format!("escaped text is piped into `{prog}`; it cannot be judged statically"));
