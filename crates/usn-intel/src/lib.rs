@@ -33,7 +33,7 @@ pub enum IntelError {
 #[derive(Debug, Clone)]
 enum YaraMatcher {
     Literal { bytes: Vec<u8>, nocase: bool },
-    Regex(Regex),
+    Regex(regex::bytes::Regex),
 }
 
 #[derive(Debug, Clone)]
@@ -148,7 +148,7 @@ impl YaraEngine {
                     } else {
                         rc[2].to_string()
                     };
-                    if let Ok(compiled) = Regex::new(&pat) {
+                    if let Ok(compiled) = regex::bytes::Regex::new(&pat) {
                         matchers.push((id, YaraMatcher::Regex(compiled)));
                     }
                 }
@@ -184,7 +184,6 @@ impl YaraEngine {
             return vec![];
         }
         let lower_data: Vec<u8> = data.iter().map(|b| b.to_ascii_lowercase()).collect();
-        let utf8_text = std::str::from_utf8(data).ok();
         let mut hits = Vec::new();
 
         for rule in &self.rules {
@@ -198,7 +197,7 @@ impl YaraEngine {
                             contains_bytes(data, bytes)
                         }
                     }
-                    YaraMatcher::Regex(re) => utf8_text.map(|t| re.is_match(t)).unwrap_or(false),
+                    YaraMatcher::Regex(re) => re.is_match(data),
                 };
                 if found {
                     matched.push(id.clone());
@@ -833,6 +832,14 @@ mod tests {
         let upx_elf = b"\x7fELF\x02\x01\x01\x00paddingUPX!packed";
         let m3 = eng.scan_bytes(upx_elf);
         assert!(m3.iter().any(|m| m.rule_name == "ELF_UPX_Packed_Suspicious"));
+    }
+
+    #[test]
+    fn yara_regex_strings_match_inside_binary_data() {
+        let mut eng = YaraEngine::new();
+        let src = "rule R\n{\n    strings:\n        $r = /hello\\s+world/\n    condition:\n        any of them\n}\n";
+        assert_eq!(eng.add_yara_source(src).unwrap(), 1);
+        assert_eq!(eng.scan_bytes(b"\x7fELF\xff\x00hello   world\xfe").len(), 1);
     }
 
     #[test]
