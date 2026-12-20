@@ -14,6 +14,8 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/build_plugin_zips.py
+      - scripts/build_mcpb.py
+      - integrations/mcpb/**
 
 jobs:
   build-artifacts:
@@ -76,15 +78,25 @@ jobs:
       # Claude / ChatGPT / Gemini plugin packages, built from integrations/ at this tag.
       - name: Build plugin zips
         run: python3 -I scripts/build_plugin_zips.py --out-dir dist
+      # MCP bundle with all three binaries, and the registry server.json that points at it.
+      # A dry run uses the workspace version as the tag.
+      - name: Build MCP bundle and server.json
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" != "push" ]; then
+            TAG="v$(python3 -I -c 'import sys; sys.path.insert(0, "scripts"); import build_plugin_zips as b; print(b.workspace_version("."))')"
+          fi
+          python3 -I scripts/build_mcpb.py --bin-dir dist --out-dir dist --tag "$TAG"
       - name: Generate SHA-256 Checksums
         working-directory: dist
-        run: sha256sum usn-* usulnyuk-*.zip > SHA256SUMS.txt
+        run: sha256sum usn-* usulnyuk-*.zip usulnyuk-mcp.mcpb server.json > SHA256SUMS.txt
       - name: Check the three binaries arrived (dry run)
         if: github.event_name == 'pull_request'
         working-directory: dist
         run: |
           for f in usn-linux-x86_64-musl usn-macos-aarch64 usn-windows-x86_64.exe \
-                   usulnyuk-claude-plugin.zip usulnyuk-chatgpt-plugin.zip usulnyuk-gemini-extension.zip; do
+                   usulnyuk-claude-plugin.zip usulnyuk-chatgpt-plugin.zip usulnyuk-gemini-extension.zip \
+                   usulnyuk-mcp.mcpb server.json; do
             test -s "$f" || { echo "::error::missing $f"; exit 1; }
           done
           sha256sum -c SHA256SUMS.txt
@@ -95,6 +107,7 @@ jobs:
           subject-path: |
             dist/usn-*
             dist/usulnyuk-*.zip
+            dist/usulnyuk-mcp.mcpb
       - name: Publish GitHub Release
         if: github.event_name == 'push'
         env:

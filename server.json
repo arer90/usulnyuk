@@ -1,8 +1,8 @@
 {
-  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.arer90/usulnyuk",
-  "title": "Usulnyuk (usn) \u2014 Ultra-Light Antivirus & AI Defense MCP",
-  "description": "Ultra-light 3MB Rust antivirus, AI model/agent firewall, ransomware freeze & Red-Team MCP.",
+  "title": "Usulnyuk (usn) - Local security for AI agents",
+  "description": "Agent-action firewall, file and dependency scans, YARA rule checks and privacy scrubbing as a local read-only MCP server.",
   "version": "0.1.1",
   "repository": {
     "url": "https://github.com/arer90/usulnyuk",

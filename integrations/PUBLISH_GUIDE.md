@@ -21,8 +21,14 @@ All manifests and metadata in this public repository (`arer90/usulnyuk`) are pre
 
 ### A. Official MCP Registry (`registry.modelcontextprotocol.io` — Claude Code · Desktop · Cursor · Hermes)
 1. Install `mcp-publisher` (`brew install mcp-publisher` or from `modelcontextprotocol/registry`).
-2. Authenticate with your GitHub account and publish root `server.json` (`io.github.arer90/usulnyuk`):
+2. Each release attaches `usulnyuk-mcp.mcpb` (macOS, Linux and Windows binaries in one bundle)
+   and a `server.json` whose package points at that bundle with its SHA-256. The root `server.json`
+   only holds the name, title and description that release copy is made from.
+3. Download the release's `server.json`, authenticate with your GitHub account and publish it
+   (`io.github.arer90/usulnyuk`):
    ```bash
+   gh release download vX.Y.Z --repo arer90/usulnyuk --pattern server.json --dir publish
+   cd publish
    mcp-publisher login github
    mcp-publisher publish
    ```
