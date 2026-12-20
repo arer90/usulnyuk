@@ -1810,7 +1810,8 @@ fn main() -> Result<()> {
                 let deny = std::env::var("USN_HOOK_MODE").is_ok_and(|v| v == "deny");
                 let registry = usn_sbk::tripwire::Registry::load_default();
                 let self_problem = selfpin::problem();
-                if let Some(out) = hook::pre_tool_use(agent, &buf, &registry, self_problem.as_deref(), deny) {
+                let journal_dir = usn_sbk::tripwire::usn_home().map(|h| h.join("hook-journal"));
+                if let Some(out) = hook::pre_tool_use(agent, &buf, &registry, self_problem.as_deref(), deny, journal_dir.as_deref()) {
                     println!("{out}");
                 }
             }
