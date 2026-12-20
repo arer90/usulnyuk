@@ -982,6 +982,17 @@ enum McpCmd {
 }
 
 fn main() -> Result<()> {
+    // ML-DSA-65 keys and signatures are large stack values; Windows gives the main thread only
+    // 1 MiB, which `keygen` and pack signing overflowed. Run everything on a 16 MiB stack.
+    std::thread::Builder::new()
+        .name("usn".into())
+        .stack_size(16 << 20)
+        .spawn(run)?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Commands::Start { profile, args } => {
