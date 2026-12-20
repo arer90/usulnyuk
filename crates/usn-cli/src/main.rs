@@ -29,7 +29,7 @@ use usn_db::UsnDatabase;
 use usn_governor::WorkloadGovernor;
 use usn_guard::{
     linux_fanotify::probe_fanotify_capability,
-    run_guard,
+    run_guard, run_guard_until, stop_on_termination_signals,
     webhook::{send_webhook_alert, WebhookConfig, WebhookFormat},
     GuardConfig, GuardIncident, GuardMode,
 };
@@ -258,7 +258,7 @@ enum Commands {
         /// Optional run duration in seconds (omit for continuous daemon)
         #[arg(long)]
         duration_secs: Option<u64>,
-        /// Encrypted quarantine vault used by `--mode enforce` (default: <watch>/.usn_quarantine)
+        /// Encrypted quarantine vault used by `--mode enforce` (default: $USN_HOME/quarantine)
         #[arg(long)]
         quarantine_dir: Option<PathBuf>,
         /// Do not place HWN decoy files in the watched folder (recommended for Downloads)
@@ -616,8 +616,12 @@ enum SelfProtectCmd {
     WatchdogUnit {
         #[arg(long, default_value = "/usr/local/bin/usn")]
         bin_path: String,
-        #[arg(long, default_value = "/var/lib/usulnyuk")]
-        vault_dir: String,
+        /// Directory the guard watches
+        #[arg(long, default_value = "/var/www")]
+        watch_dir: String,
+        /// State directory (USN_HOME): DB, incident log, registry, quarantine vault
+        #[arg(long, alias = "vault-dir", default_value = "/var/lib/usulnyuk")]
+        state_dir: String,
     },
     /// Generate a macOS launchd KeepAlive watchdog plist
     LaunchdPlist {
@@ -1458,9 +1462,10 @@ fn main() -> Result<()> {
             }
             SelfProtectCmd::WatchdogUnit {
                 bin_path,
-                vault_dir,
+                watch_dir,
+                state_dir,
             } => {
-                println!("{}", generate_systemd_watchdog_unit(&bin_path, &vault_dir));
+                println!("{}", generate_systemd_watchdog_unit(&bin_path, &watch_dir, &state_dir));
             }
             SelfProtectCmd::LaunchdPlist {
                 bin_path,
@@ -1616,7 +1621,7 @@ fn main() -> Result<()> {
                     .filter(|t| !t.trim().is_empty()),
                 min_severity: alert_min_severity,
             });
-            let summary = run_guard(GuardConfig {
+            let summary = run_guard_until(GuardConfig {
                 watch_dir: watch,
                 mode: m,
                 deploy_hwn_traps: !no_traps,
@@ -1628,7 +1633,7 @@ fn main() -> Result<()> {
                 alert_webhook: webhook_cfg,
                 deny_debugger_attach: false,
                 duration: duration_secs.map(Duration::from_secs),
-            })?;
+            }, stop_on_termination_signals())?;
             println!("{}", serde_json::to_string_pretty(&summary)?);
         }
         Commands::Top {

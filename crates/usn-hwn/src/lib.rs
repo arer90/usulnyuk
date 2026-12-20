@@ -168,12 +168,37 @@ impl TrapManifest {
 /// or sends a decoy value is blocked by the hook. Registration failure is reported, not fatal.
 pub fn deploy_traps_registered(dir: &Path) -> Result<TrapManifest, HwnError> {
     let manifest = deploy_traps(dir)?;
+    register_tripwire(&manifest);
+    Ok(manifest)
+}
+
+fn register_tripwire(manifest: &TrapManifest) {
     if let Some(reg) = usn_sbk::tripwire::default_registry_path() {
         let (tokens, paths) = manifest.tripwire_entries();
         if let Err(e) = usn_sbk::tripwire::Registry::record(&reg, &tokens, &paths) {
             eprintln!("HWN: traps deployed but tripwire registry not updated: {e}");
         }
     }
+}
+
+/// Reuse the traps already deployed in `dir` when its manifest parses and lists traps in `dir`;
+/// deploy new ones only when it does not. A trap tampered or deleted since deployment is kept
+/// as is, so [`verify_traps`] still reports it instead of the evidence being overwritten.
+pub fn ensure_traps(dir: &Path) -> Result<TrapManifest, HwnError> {
+    let existing = fs::read(dir.join(".usn_hwn_traps.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<TrapManifest>(&b).ok())
+        .filter(|m| !m.traps.is_empty() && m.traps.iter().all(|t| Path::new(&t.path).starts_with(dir)));
+    match existing {
+        Some(m) => Ok(m),
+        None => deploy_traps(dir),
+    }
+}
+
+/// [`ensure_traps`], then (re-)register the traps with the SBK tripwire.
+pub fn ensure_traps_registered(dir: &Path) -> Result<TrapManifest, HwnError> {
+    let manifest = ensure_traps(dir)?;
+    register_tripwire(&manifest);
     Ok(manifest)
 }
 
@@ -519,6 +544,29 @@ pub fn generate_anti_ai_decoy_surface(service_hint: &str) -> serde_json::Value {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn ensure_traps_reuses_a_valid_manifest_and_keeps_tamper_evidence() {
+        let dir = std::env::temp_dir().join(format!("usn_hwn_ensure_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let count = |d: &Path| fs::read_dir(d).unwrap().count();
+        let first = ensure_traps(&dir).unwrap();
+        let files = count(&dir);
+        let second = ensure_traps(&dir).unwrap();
+        assert_eq!(count(&dir), files, "restart must not deploy new decoys");
+        assert_eq!(first.traps[1].path, second.traps[1].path);
+
+        // A trap tampered while the guard was down is not silently redeployed.
+        fs::write(&first.traps[0].path, b"encrypted").unwrap();
+        ensure_traps(&dir).unwrap();
+        assert_eq!(verify_traps(&dir).unwrap().len(), 1);
+
+        // A missing or unreadable manifest gets a fresh deployment.
+        fs::write(dir.join(".usn_hwn_traps.json"), b"{").unwrap();
+        let third = ensure_traps(&dir).unwrap();
+        assert_ne!(third.traps[1].path, first.traps[1].path);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn canary_traps_detect_tampering_immediately() {

@@ -255,7 +255,7 @@ pub fn run_profile(opts: LaunchOptions) -> anyhow::Result<LaunchReport> {
                 let p = watchdog_dir.join("usulnyuk-guard.service");
                 fs::write(
                     &p,
-                    generate_systemd_watchdog_unit(&exe_str, &state_dir.display().to_string()),
+                    generate_systemd_watchdog_unit(&exe_str, &watch_str, &state_dir.display().to_string()),
                 )?;
                 p
             };
@@ -374,7 +374,7 @@ pub fn run_profile(opts: LaunchOptions) -> anyhow::Result<LaunchReport> {
             quarantine_dir: None,
             duration: opts.duration_secs.map(Duration::from_secs),
         })?;
-        guard_incidents_recorded = summary.incidents.len();
+        guard_incidents_recorded = summary.incidents_total;
     }
 
     Ok(LaunchReport {

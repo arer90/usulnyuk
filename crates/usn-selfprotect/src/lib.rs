@@ -270,20 +270,24 @@ pub fn unlock_immutable(path: &Path) -> Result<(), SelfProtectError> {
     Ok(())
 }
 
-/// Generate a hardened Linux `systemd` watchdog service file so `usn` auto-recovers
-/// within 1 second if an attacker attempts `kill -9`.
-pub fn generate_systemd_watchdog_unit(bin_path: &str, vault_dir: &str) -> String {
+/// Generate a hardened Linux `systemd` service that runs the `usn guard` daemon on `watch_dir`,
+/// keeping its DB, incident log, tripwire registry and quarantine vault in `state_dir`
+/// (`USN_HOME`). systemd restarts it 5 s after a crash or `kill -9`.
+pub fn generate_systemd_watchdog_unit(bin_path: &str, watch_dir: &str, state_dir: &str) -> String {
     format!(
         r#"[Unit]
 Description=Usulnyuk (usn) Ultra-Light SBK+HWN Security Guardian
 After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
 
 [Service]
 Type=simple
-ExecStart={bin_path} hwn verify-traps {vault_dir}
+Environment=USN_HOME={state_dir}
+ExecStart={bin_path} guard --watch {watch_dir} --db {state_dir}/usulnyuk.db --incident-log {state_dir}/incidents.ndjson
 Restart=always
-RestartSec=1
-StartLimitIntervalSec=0
+RestartSec=5
+UMask=0077
 # Resource Caps (Zero-Interference for production servers)
 CPUQuota=10%
 MemoryMax=80M
@@ -291,7 +295,7 @@ IOSchedulingClass=idle
 Nice=15
 # Anti-Tamper Hardening
 ProtectSystem=strict
-ReadWritePaths={vault_dir}
+ReadWritePaths={watch_dir} {state_dir}
 PrivateTmp=true
 RestrictSUIDSGID=true
 LockPersonality=true
@@ -626,5 +630,21 @@ mod tests {
         assert!(res.is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn systemd_unit_runs_the_guard_daemon_with_writable_state() {
+        let unit = generate_systemd_watchdog_unit("/usr/local/bin/usn", "/var/www", "/var/lib/usulnyuk");
+        assert!(unit.contains(
+            "ExecStart=/usr/local/bin/usn guard --watch /var/www --db /var/lib/usulnyuk/usulnyuk.db --incident-log /var/lib/usulnyuk/incidents.ndjson\n"
+        ), "{unit}");
+        assert!(unit.contains("Environment=USN_HOME=/var/lib/usulnyuk\n"));
+        assert!(unit.contains("ReadWritePaths=/var/www /var/lib/usulnyuk\n"));
+        assert!(unit.contains("RestartSec=5\n"));
+        assert!(!unit.contains("StartLimitIntervalSec=0"));
+        assert!(!unit.contains("verify-traps"));
+        // Start limits belong to [Unit], not [Service].
+        let unit_section = &unit[..unit.find("[Service]").unwrap()];
+        assert!(unit_section.contains("StartLimitBurst="));
     }
 }
