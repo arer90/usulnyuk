@@ -16,7 +16,7 @@ SBK checks what an AI agent is about to do before it runs. Everything runs in th
    - A flagged action returns reasons of the form ``Tool `x` [category] detail``. Categories: `destructive`, `download-exec`, `encoded-exec`, `obfuscated-exec`, `exfiltration`, `reverse-shell`, `persistence`, `defense-evasion`, `secret-access`, `nesting`, `oversized`.
    - Explain the concrete risk and suggest a narrower, safer command.
 3. **Explain the automatic hook**
-   - The plugin's `PreToolUse` hook runs the same check before every Bash, PowerShell, Read, Write, Edit, MultiEdit, NotebookEdit, Grep, Glob and WebFetch call and every MCP tool call. Normal work passes silently; flagged calls ask for approval. `USN_HOOK_MODE=deny` blocks them instead.
+   - The full plugin from GitHub (`/plugin marketplace add arer90/usulnyuk`) adds a `PreToolUse` hook that runs the same check before every Bash, PowerShell, Read, Write, Edit, MultiEdit, NotebookEdit, Grep, Glob and WebFetch call and every MCP tool call. Normal work passes silently; flagged calls ask for approval. `USN_HOOK_MODE=deny` blocks them instead.
    - The firewall also protects itself: writes to agent hook configs, the `usn` binary or `~/.usulnyuk`, and reads of the decoy registry, ask for approval. Files an agent writes are judged by their contents.
    - Codex and Antigravity get the same hook with `usn setup-ai --target codex` or `--target antigravity` (Codex denies flagged calls because it has no "ask").
 4. **Local command line**: `usn sbk agent-guard --tool Bash --action "<command>"` gives the same verdict in a terminal.

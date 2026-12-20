@@ -2,9 +2,14 @@
 
 Usulnyuk is an ultra-light, zero-telemetry security and AI defense toolkit organized around two complementary engines: **SBK (Saebyeok / 새벽)** for AI-agent firewalling, deterministic YARA rule validation, and strict PII scrubbing, and **HWN (Hwanghon / 황혼)** for cloaked original-value deception masking and isolated resilience red-team benchmarks.
 
-## Install
+## Directory edition
 
-Needs the `usn` binary on your `PATH` ([releases](https://github.com/arer90/usulnyuk/releases/latest)). Then, in Claude Code:
+This is the Claude plugin directory edition. It has no hooks and runs nothing on your machine by itself:
+
+- **Skills** tell Claude how to use the local `usn` binary ([releases](https://github.com/arer90/usulnyuk/releases/latest)) when you run it yourself.
+- **MCP server**: the public demo endpoint `https://usulnyuk-usn-cli.vercel.app/mcp` (`usn_demo_agent_firewall`, `usn_demo_yara_validation`, `usn_hwn_cloak_demo`, `usn_local_setup`). It runs fixed sample checks only, does not accept or store your data, and needs no account.
+
+The full plugin, with the pre-execution firewall hook and the local read-only MCP server, installs from GitHub:
 
 ```
 /plugin marketplace add arer90/usulnyuk
@@ -21,12 +26,8 @@ Needs the `usn` binary on your `PATH` ([releases](https://github.com/arer90/usul
 
 ## How it runs
 
-Everything runs locally through the `usn` binary on your PATH ([releases](https://github.com/arer90/usulnyuk/releases)); requests, logs and code never leave your machine.
-
-- **MCP tools** start `usn mcp serve --scope readonly --privacy strict`: read-only checks and scans, nothing that changes your system.
-- **Pre-execution check**: a `PreToolUse` hook passes each Bash, PowerShell, Read, Write, Edit, MultiEdit, NotebookEdit, Grep, Glob and WebFetch call, and every MCP tool call, to `usn hook claude-pre-tool-use`. Normal work passes silently; flagged calls ask for your approval first. Set `USN_HOOK_MODE=deny` to block them instead. The firewall also asks before an agent edits hook configs, the `usn` binary or `~/.usulnyuk`.
-- **Threat intel**: run `usn intel update` (daily is fine). The pack is verified against the publisher key built into `usn`; dependency audits then use its OSV advisories.
-- If `usn` is not found, the hook reports an error and the call proceeds, so the plugin never locks you out.
+- The demo MCP server receives only the tool arguments Claude sends it; send it sample text, never your own files, logs or secrets.
+- Real checks run locally through `usn` on your PATH; requests, logs and code never leave your machine. Run `usn intel update` (daily is fine) for current threat intel.
 
 ## License
 

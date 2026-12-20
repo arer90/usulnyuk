@@ -2,7 +2,7 @@
   "name": "usulnyuk",
   "displayName": "Usulnyuk",
   "version": "0.4.0",
-  "description": "Local Rust security toolkit: SBK agent firewall enforced before each tool call, malware and AI-model scanning, OSV dependency audit with signed daily threat intel, YARA validator, PII scrubber and HWN deception. Runs on your machine through the usn binary; no data leaves it.",
+  "description": "Usulnyuk (usn) skills for AI-agent security: agent-action firewall checks, malware and dependency scans, YARA validation, PII scrubbing and deception drills with the local usn binary, plus a public demo MCP server. The full plugin with the pre-execution hook installs from GitHub.",
   "author": {
     "name": "arer90",
     "url": "https://github.com/arer90/usulnyuk"
