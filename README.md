@@ -19,6 +19,27 @@ The standalone desktop antivirus (one executable with a menu, and the `usn-ca` c
 
 ---
 
+## Install
+
+Everything installs from this GitHub repository; Usulnyuk is not listed in the Claude plugin directory, which accepts hooks and local MCP servers only from verified organizations.
+
+1. **The `usn` binary** (all clients need it). Download it from the [latest release](https://github.com/arer90/usulnyuk/releases/latest), check it, and put it on your `PATH`:
+   ```bash
+   gh release download --repo arer90/usulnyuk --pattern 'usn-macos-aarch64' --pattern SHA256SUMS.txt
+   shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+   gh attestation verify usn-macos-aarch64 --repo arer90/usulnyuk
+   install -m 755 usn-macos-aarch64 ~/.local/bin/usn
+   ```
+   Linux: `usn-linux-x86_64-musl`. Windows: `usn-windows-x86_64.exe`.
+2. **Your AI client**:
+
+   | Client | Install |
+   |---|---|
+   | Claude Code | `/plugin marketplace add arer90/usulnyuk`, then `/plugin install usulnyuk@usulnyuk` (firewall hook, MCP server, skills) |
+   | Gemini CLI | `gemini extensions install https://github.com/arer90/usulnyuk` |
+   | Codex, Antigravity, Cursor and others | `usn setup-ai --detected-only` (add `--dry-run` to see the changes first) |
+   | ChatGPT | The connector in [`integrations/chatgpt`](integrations/chatgpt) is a public demo that takes no user data; run `usn` locally for real checks |
+
 ## Core Capabilities
 
 1. **Self-Protection First (`usn sp`)**: Post-Quantum (`Ed25519 + ML-DSA-65`) pinned-key self-attestation, OS WORM immutable locking (`UF_IMMUTABLE` / `FS_IMMUTABLE_FL`), Reed-Solomon Golden Anchor self-healing, `mlock` + guard-page secret vault, `RLIMIT_CORE=0`, and `systemd`/`launchd` watchdogs.

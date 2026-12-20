@@ -92,6 +92,29 @@ def version_problems(repo):
     return problems
 
 
+MARKETPLACE = ".claude-plugin/marketplace.json"
+
+
+def marketplace_problems(repo):
+    """The GitHub marketplace must install the full Claude plugin at the workspace version."""
+    with open(os.path.join(repo, MARKETPLACE), encoding="utf-8") as f:
+        plugins = json.load(f)["plugins"]
+    problems = []
+    for e in plugins:
+        src = e["source"]
+        manifest = os.path.join(repo, src, ".claude-plugin", "plugin.json")
+        if not src.startswith("./") or ".." in src or not os.path.isfile(manifest):
+            problems.append(f"{MARKETPLACE}: {e['name']}: source {src!r} is not a plugin in this repo")
+            continue
+        with open(manifest, encoding="utf-8") as f:
+            name = json.load(f).get("name")
+        if name != e["name"]:
+            problems.append(f"{MARKETPLACE}: entry {e['name']!r} installs plugin {name!r}")
+        if e.get("version") != workspace_version(repo):
+            problems.append(f"{MARKETPLACE}: {e['name']}: version {e.get('version')!r}")
+    return problems
+
+
 def _tree(root):
     out = {}
     for d, dirs, files in os.walk(root):
@@ -123,7 +146,7 @@ def main(argv):
     ap.add_argument("--out-dir", default="dist/plugins")
     args = ap.parse_args(argv)
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    problems = version_problems(repo) + skill_drift(repo)
+    problems = version_problems(repo) + skill_drift(repo) + marketplace_problems(repo)
     for p in problems:
         print(f"error: {p}", file=sys.stderr)
     if problems or args.check:

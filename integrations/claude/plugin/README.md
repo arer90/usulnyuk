@@ -2,6 +2,15 @@
 
 Usulnyuk is an ultra-light, zero-telemetry security and AI defense toolkit organized around two complementary engines: **SBK (Saebyeok / 새벽)** for AI-agent firewalling, deterministic YARA rule validation, and strict PII scrubbing, and **HWN (Hwanghon / 황혼)** for cloaked original-value deception masking and isolated resilience red-team benchmarks.
 
+## Install
+
+Needs the `usn` binary on your `PATH` ([releases](https://github.com/arer90/usulnyuk/releases/latest)). Then, in Claude Code:
+
+```
+/plugin marketplace add arer90/usulnyuk
+/plugin install usulnyuk@usulnyuk
+```
+
 ## Capabilities
 
 - **SBK Firewall (`sbk-firewall`)**: judges proposed agent actions (destructive deletes, download-and-execute, encoded or obfuscated execution, exfiltration, reverse shells, persistence, defense evasion, secret reads).

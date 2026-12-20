@@ -37,6 +37,14 @@ class RealRepo(unittest.TestCase):
     def test_versions_match_the_workspace(self):
         self.assertEqual(b.version_problems(REPO), [])
 
+    def test_marketplace_installs_the_full_claude_plugin(self):
+        self.assertEqual(b.marketplace_problems(REPO), [])
+        with open(os.path.join(REPO, b.MARKETPLACE), encoding="utf-8") as f:
+            (entry,) = json.load(f)["plugins"]
+        src = os.path.join(REPO, entry["source"])
+        for rel in (".claude-plugin/plugin.json", "hooks/hooks.json", ".mcp.json"):
+            self.assertTrue(os.path.isfile(os.path.join(src, rel)), rel)
+
     def test_root_skills_match_the_claude_plugin(self):
         self.assertEqual(b.skill_drift(REPO), [])
 

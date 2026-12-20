@@ -8,6 +8,10 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 ## [Unreleased]
 
 ### Added
+- The repository is a Claude Code plugin marketplace: `/plugin marketplace add arer90/usulnyuk`
+  then `/plugin install usulnyuk@usulnyuk` installs the full plugin (firewall hook, MCP server,
+  skills). `build_plugin_zips.py --check` keeps the entry's source and version in step. The README
+  has an install section per client.
 - `vuln audit` checks dependencies against the CVE advisories of the applied intel pack, not only
   the built-in list. Advisories can carry OSV version ranges (`osv:>=1.2.0,<1.4.3;=0.9.9`), compared
   as versions (3.1.10 is newer than 3.1.3; pre-releases sort before their release); PyPI names are
