@@ -2,6 +2,8 @@
 /target
 api/bin//
 /dist/
+# Plugin zips are release assets built by scripts/build_plugin_zips.py, not tracked files.
+/integrations/**/*.zip
 **/*.rs.bk
 
 # Local security databases, keys, vaults & runtime artifacts (NEVER commit secrets!)
@@ -27,3 +29,4 @@ incidents.ndjson
 Thumbs.db
 .idea/
 .vscode/
+__pycache__/

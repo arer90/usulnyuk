@@ -14,6 +14,11 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
   normalized (PEP 503). Older packs with version prefixes still match.
 
 ### Changed
+- Plugin zips are no longer tracked in the repository: each release attaches
+  `usulnyuk-claude-plugin.zip`, `usulnyuk-chatgpt-plugin.zip` and `usulnyuk-gemini-extension.zip`,
+  built from `integrations/` by `scripts/build_plugin_zips.py` and covered by `SHA256SUMS.txt` and
+  the build attestation. The committed Claude zip had predated the `Grep|Glob` hook matcher. All
+  plugin manifests carry the usn version (0.3.0); CI fails when one differs from `Cargo.toml`.
 - `intel update` without `--db` applies the pack to `$USN_HOME/intel/usulnyuk.db` and its rules to
   `$USN_HOME/intel/rules` (directory 0700), instead of `./usulnyuk.db` in the current directory.
 
