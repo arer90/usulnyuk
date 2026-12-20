@@ -1077,7 +1077,8 @@ mod tests {
         let www = base.join("www");
         fs::create_dir_all(&www).unwrap();
         let mut cfg = quiet_cfg(&www);
-        cfg.duration = Some(Duration::from_millis(4000));
+        // Room for slow macOS CI runners to deliver the events after the re-watch.
+        cfg.duration = Some(Duration::from_millis(8000));
         let w = www.clone();
         let attacker = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(600));
