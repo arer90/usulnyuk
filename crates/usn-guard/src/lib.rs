@@ -165,7 +165,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
 
     fs::create_dir_all(&cfg.watch_dir)?;
     let mut dynamic_trap_names: HashSet<String> = HashSet::new();
-    let mut trap_hash_by_path: HashMap<PathBuf, String> = HashMap::new();
+    let mut trap_hash_by_path: HashMap<PathBuf, (String, DateTime<Utc>)> = HashMap::new();
     if cfg.deploy_hwn_traps {
         // Reuse the traps of an earlier run; deploy only when none are there.
         let manifest = usn_hwn::ensure_traps_registered(&cfg.watch_dir)?;
@@ -232,11 +232,11 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
                 let now = Instant::now();
                 for path in event.paths {
                     let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
-                    // Canary hits are never delayed; other paths are debounced. A trap whose
-                    // content is still as deployed is the guard's own write (FSEvents delivers
-                    // those after the watch starts), not a hit.
+                    // Canary hits are never delayed; other paths are debounced. A trap deployed
+                    // moments ago whose content is still as deployed is the guard's own write
+                    // (FSEvents delivers those after the watch starts), not a hit.
                     let canary = is_canary_name(fname, &dynamic_trap_names);
-                    if canary && is_untouched_trap(&trap_hash_by_path, &path) {
+                    if canary && is_own_fresh_trap_write(&trap_hash_by_path, &path, Utc::now()) {
                         continue;
                     }
                     if canary || debounce.admit(&path, now) {
@@ -378,15 +378,29 @@ fn trap_names(manifest: &usn_hwn::TrapManifest) -> HashSet<String> {
         .collect()
 }
 
-fn trap_hashes(manifest: &usn_hwn::TrapManifest) -> HashMap<PathBuf, String> {
-    manifest.traps.iter().map(|t| (PathBuf::from(&t.path), t.expected_blake3.clone())).collect()
+fn trap_hashes(manifest: &usn_hwn::TrapManifest) -> HashMap<PathBuf, (String, DateTime<Utc>)> {
+    manifest
+        .traps
+        .iter()
+        .map(|t| (PathBuf::from(&t.path), (t.expected_blake3.clone(), t.deployed_at)))
+        .collect()
 }
 
-/// True when `path` is a deployed trap whose content still matches its manifest hash.
-fn is_untouched_trap(trap_hash_by_path: &HashMap<PathBuf, String>, path: &Path) -> bool {
-    trap_hash_by_path
-        .get(path)
-        .is_some_and(|expected| fs::read(path).is_ok_and(|b| usn_crypto::blake3_hex(&b) == *expected))
+/// How long after deployment an event on an unchanged trap is taken as the guard's own write.
+const OWN_TRAP_WRITE_WINDOW_SECS: i64 = 10;
+
+/// True when `path` is a trap deployed within [`OWN_TRAP_WRITE_WINDOW_SECS`] of `now` whose
+/// content still matches its manifest hash. Later events on a trap (chmod, touch, read with
+/// atime) are hits even when the content is unchanged.
+fn is_own_fresh_trap_write(
+    trap_hash_by_path: &HashMap<PathBuf, (String, DateTime<Utc>)>,
+    path: &Path,
+    now: DateTime<Utc>,
+) -> bool {
+    trap_hash_by_path.get(path).is_some_and(|(expected, deployed_at)| {
+        (now - *deployed_at).num_seconds() <= OWN_TRAP_WRITE_WINDOW_SECS
+            && fs::read(path).is_ok_and(|b| usn_crypto::blake3_hex(&b) == *expected)
+    })
 }
 
 /// Decoy names: deployed traps plus the fixed canary names.
@@ -1245,12 +1259,68 @@ mod tests {
         let manifest = usn_hwn::deploy_traps(&base).unwrap();
         let hashes = trap_hashes(&manifest);
         let trap = PathBuf::from(&manifest.traps[0].path);
-        assert!(is_untouched_trap(&hashes, &trap), "event from deploying the trap itself");
+        let now = Utc::now();
+        assert!(is_own_fresh_trap_write(&hashes, &trap, now), "event from deploying the trap itself");
+        let later = now + chrono::Duration::seconds(OWN_TRAP_WRITE_WINDOW_SECS + 1);
+        assert!(!is_own_fresh_trap_write(&hashes, &trap, later), "unchanged trap touched later");
         fs::write(&trap, b"encrypted").unwrap();
-        assert!(!is_untouched_trap(&hashes, &trap));
+        assert!(!is_own_fresh_trap_write(&hashes, &trap, now));
         fs::remove_file(&trap).unwrap();
-        assert!(!is_untouched_trap(&hashes, &trap));
-        assert!(!is_untouched_trap(&hashes, &base.join("USN_CANARY_unlisted.txt")));
+        assert!(!is_own_fresh_trap_write(&hashes, &trap, now));
+        assert!(!is_own_fresh_trap_write(&hashes, &base.join("USN_CANARY_unlisted.txt"), now));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    fn traps_cfg(base: &Path, www: &Path, ms_: u64) -> GuardConfig {
+        // Keep the tripwire registry of deployed decoys out of the real profile.
+        std::env::set_var("USN_HOME", base.join("usn_home"));
+        let mut cfg = quiet_cfg(www);
+        cfg.deploy_hwn_traps = true;
+        cfg.duration = Some(Duration::from_millis(ms_));
+        cfg
+    }
+
+    fn live_hits(summary: &GuardRunSummary) -> Vec<&GuardIncident> {
+        summary.incidents.iter().filter(|i| i.code == "HWN_CANARY_LIVE_HIT").collect()
+    }
+
+    #[test]
+    fn first_start_does_not_report_its_own_fresh_traps() {
+        let base = test_base("freshtraps");
+        // Canonical, as the OS reports event paths (macOS temp dirs sit behind /var -> /private/var).
+        fs::create_dir_all(base.join("www")).unwrap();
+        let www = fs::canonicalize(base.join("www")).unwrap();
+        let summary = run_guard(traps_cfg(&base, &www, 1500)).unwrap();
+        assert!(live_hits(&summary).is_empty(), "{:?}", summary.incidents);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn metadata_change_on_an_old_untouched_trap_is_a_live_hit() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = test_base("oldtrap");
+        fs::create_dir_all(base.join("www")).unwrap();
+        let www = fs::canonicalize(base.join("www")).unwrap();
+        // Traps from an earlier run, deployed an hour ago.
+        let mut manifest = usn_hwn::deploy_traps(&www).unwrap();
+        for t in &mut manifest.traps {
+            t.deployed_at = Utc::now() - chrono::Duration::hours(1);
+        }
+        fs::write(www.join(".usn_hwn_traps.json"), serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        std::thread::sleep(Duration::from_millis(1200));
+        let trap = PathBuf::from(&manifest.traps[0].path);
+        let t = trap.clone();
+        let intruder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(800));
+            // Content unchanged: only the mode changes, as with chmod/touch by an intruder.
+            fs::set_permissions(&t, fs::Permissions::from_mode(0o600)).unwrap();
+        });
+        let summary = run_guard(traps_cfg(&base, &www, 3000)).unwrap();
+        intruder.join().unwrap();
+        let hits = live_hits(&summary);
+        let name = trap.file_name().unwrap().to_str().unwrap();
+        assert!(hits.iter().any(|i| i.target.ends_with(name)), "{:?}", summary.incidents);
         let _ = fs::remove_dir_all(&base);
     }
 }
