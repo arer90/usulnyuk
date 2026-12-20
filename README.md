@@ -131,7 +131,7 @@ usn sbk rollback --vault ~/.usulnyuk/quarantine --id <quarantine-id>
      usn intel compile-feed --db ./feed.db --threat-csv ./bazaar.csv --osv-json ./osv.json --out ./daily.usndb --signing-key ./root.key.json
      usn intel export-pack --db ./feed.db --yara-dir ./private_rules --out ./2026_12.usnpack --signing-key ./root.key.json
      ```
-   - Apply verified updates safely to any PC or offline server (pinned key + zero-FP rule validation):
+   - Apply verified updates safely to any PC or offline server (pinned key + zero-FP rule validation). Without `--pinned-key`, `apply-pack` accepts only packs signed by the official key built into usn; `--insecure-self-signed` skips the publisher check (testing only):
      ```bash
      usn intel apply-pack --pack ./2026_12.usnpack --db ~/.usulnyuk/usulnyuk.db --yara-out-dir ~/.usulnyuk/rules --pinned-key ./root.pub.json
      ```

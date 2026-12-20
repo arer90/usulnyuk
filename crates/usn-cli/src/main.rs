@@ -896,7 +896,8 @@ enum IntelCmd {
         #[arg(long)]
         key_passphrase_file: Option<PathBuf>,
     },
-    /// Verify PQC signature (+ pinned root key + YARA safety gate) and apply an offline `.usnpack` update
+    /// Verify PQC signature (+ pinned root key + YARA safety gate) and apply an offline `.usnpack` update.
+    /// The pack must be signed by `--pinned-key`, or by default by the official key built into usn.
     ApplyPack {
         #[arg(long)]
         pack: PathBuf,
@@ -904,8 +905,12 @@ enum IntelCmd {
         db: PathBuf,
         #[arg(long)]
         yara_out_dir: Option<PathBuf>,
+        /// Publisher public key (`*.pub.json`) for your own packs. Default: the official key built into usn.
         #[arg(long)]
         pinned_key: Option<PathBuf>,
+        /// Accept a pack signed by the key it carries itself (no publisher check; testing only)
+        #[arg(long, conflicts_with = "pinned_key")]
+        insecure_self_signed: bool,
         /// Rollback-protection state (default: <db>.packstate.json)
         #[arg(long)]
         state: Option<PathBuf>,
@@ -1345,10 +1350,11 @@ fn main() -> Result<()> {
                 db,
                 yara_out_dir,
                 pinned_key,
+                insecure_self_signed,
                 state,
             } => {
                 let mut database = UsnDatabase::open(&db)?;
-                let pinned = load_optional_pinned_key(pinned_key.as_deref())?;
+                let pinned = apply_pack_key(pinned_key.as_deref(), insecure_self_signed)?;
                 let state = state.unwrap_or_else(|| pack_state_path(&db));
                 let rep = apply_offline_update_pack_checked(
                     &pack,
@@ -2113,6 +2119,17 @@ fn builtin_intel_key() -> Result<HybridVerifyKey> {
     Ok(serde_json::from_slice(BUILTIN_INTEL_KEY)?)
 }
 
+/// The key `intel apply-pack` verifies against: `--pinned-key`, else the official key built into
+/// usn. Only `--insecure-self-signed` lets a pack be checked against the key it carries itself,
+/// which proves integrity but not who made it.
+fn apply_pack_key(pinned_key: Option<&std::path::Path>, insecure_self_signed: bool) -> Result<Option<HybridVerifyKey>> {
+    match pinned_key {
+        Some(p) => Ok(Some(HybridVerifyKey::load_from_file(p)?)),
+        None if insecure_self_signed => Ok(None),
+        None => Ok(Some(builtin_intel_key()?)),
+    }
+}
+
 fn load_optional_pinned_key(pinned_key: Option<&std::path::Path>) -> Result<Option<HybridVerifyKey>> {
     if let Some(p) = pinned_key {
         Ok(Some(HybridVerifyKey::load_from_file(p)?))
@@ -2560,6 +2577,28 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&da);
         let _ = fs::remove_dir_all(&db);
+    }
+
+    #[test]
+    fn apply_pack_refuses_self_signed_pack_without_explicit_flag() {
+        // A pack signed by any fresh key carries that key; it must not vouch for itself.
+        let dir = std::env::temp_dir().join(format!("usn_apply_pack_test_{:032x}", rand::random::<u128>()));
+        fs::create_dir(&dir).unwrap();
+        let pack = dir.join("self.usnpack");
+        let src = UsnDatabase::open_in_memory().unwrap();
+        let signer = HybridSigningKeypair::generate().unwrap();
+        export_offline_update_pack_with(&src, None, "self-made", &pack, &signer, PackRelease::default()).unwrap();
+
+        let key = apply_pack_key(None, false).unwrap();
+        let mut db = UsnDatabase::open_in_memory().unwrap();
+        let err = apply_offline_update_pack_checked(&pack, &mut db, None, key.as_ref(), None, Utc::now());
+        assert!(err.is_err(), "self-signed pack applied without --insecure-self-signed");
+
+        let key = apply_pack_key(None, true).unwrap();
+        let mut db = UsnDatabase::open_in_memory().unwrap();
+        let ok = apply_offline_update_pack_checked(&pack, &mut db, None, key.as_ref(), None, Utc::now());
+        assert!(ok.is_ok(), "{ok:?}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
