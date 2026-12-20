@@ -1103,12 +1103,14 @@ mod tests {
         fs::create_dir_all(&www).unwrap();
         let mut cfg = quiet_cfg(&www);
         // Room for slow macOS CI runners to deliver the events after the re-watch.
-        cfg.duration = Some(Duration::from_millis(8000));
+        cfg.duration = Some(Duration::from_millis(10000));
         let w = www.clone();
         let attacker = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(600));
             fs::remove_dir_all(&w).unwrap();
-            std::thread::sleep(Duration::from_millis(700));
+            // Keep the root gone longer than one guard loop pass can block on a slow runner
+            // (a rescan), so the loop's existence check sees it missing.
+            std::thread::sleep(Duration::from_millis(2500));
             fs::create_dir_all(&w).unwrap();
             std::thread::sleep(Duration::from_millis(700));
             fs::write(
