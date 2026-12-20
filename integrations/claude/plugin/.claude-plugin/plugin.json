@@ -2,7 +2,7 @@
   "name": "usulnyuk",
   "displayName": "Usulnyuk",
   "version": "0.4.0",
-  "description": "Usulnyuk (usn) skills for AI-agent security: agent-action firewall checks, malware and dependency scans, YARA validation, PII scrubbing and deception drills with the local usn binary, plus a public demo MCP server. The full plugin with the pre-execution hook installs from GitHub.",
+  "description": "Usulnyuk (usn) skills for AI-agent security: agent-action firewall checks, malware and dependency scans, YARA validation, PII scrubbing and deception drills, all run with the usn binary on your own machine. The full plugin with the pre-execution hook installs from GitHub.",
   "author": {
     "name": "arer90",
     "url": "https://github.com/arer90/usulnyuk"

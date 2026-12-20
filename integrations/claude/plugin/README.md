@@ -4,10 +4,7 @@ Usulnyuk is an ultra-light, zero-telemetry security and AI defense toolkit organ
 
 ## Directory edition
 
-This is the Claude plugin directory edition. It has no hooks and runs nothing on your machine by itself:
-
-- **Skills** tell Claude how to use the local `usn` binary ([releases](https://github.com/arer90/usulnyuk/releases/latest)) when you run it yourself.
-- **MCP server**: the public demo endpoint `https://usulnyuk-usn-cli.vercel.app/mcp` (`usn_demo_agent_firewall`, `usn_demo_yara_validation`, `usn_hwn_cloak_demo`, `usn_local_setup`). It runs fixed sample checks only, does not accept or store your data, and needs no account.
+This is the Claude plugin directory edition: skills only. It has no hooks and no MCP server and uploads nothing. The only network use is `usn intel update`, which downloads the signed threat-intel pack from this project's GitHub releases. The skills tell Claude how to use the `usn` binary ([releases](https://github.com/arer90/usulnyuk/releases/latest)) on your own machine.
 
 The full plugin, with the pre-execution firewall hook and the local read-only MCP server, installs from GitHub:
 
@@ -26,8 +23,7 @@ The full plugin, with the pre-execution firewall hook and the local read-only MC
 
 ## How it runs
 
-- The demo MCP server receives only the tool arguments Claude sends it; send it sample text, never your own files, logs or secrets.
-- Real checks run locally through `usn` on your PATH; requests, logs and code never leave your machine. Run `usn intel update` (daily is fine) for current threat intel.
+- Checks run locally through `usn` on your PATH; files, logs and code are not uploaded. `usn intel update` (daily is fine) downloads the signed threat-intel pack from GitHub.
 
 ## License
 
