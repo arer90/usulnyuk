@@ -806,6 +806,16 @@ fn inspect_pickle_stream(path: &Path, bytes: &[u8], hash: &str, rule_id: &str, m
     if w.complete && w.extension_import {
         return Some(detection("Pickle imports through the copyreg extension registry (EXT opcodes)".into()));
     }
+    if w.unresolved_import {
+        return Some(Detection {
+            rule_id: "SBK-AI-MODEL-UNINSPECTED".into(),
+            category: "ai-security:malicious-model".into(),
+            level: ThreatLevel::Medium,
+            target: path.display().to_string(),
+            detail: "pickle memo too large to track: an import could not be resolved; do not load it without review".into(),
+            blake3: Some(hash.to_string()),
+        });
+    }
     // Streams the walker cannot follow (e.g. joblib's inline array bytes): keep the byte-pattern check.
     if !w.complete && model_ext {
         return scan_raw_pickle_gadgets(path, bytes, hash, rule_id);
@@ -1160,6 +1170,15 @@ impl QuarantineVault {
         let dest = PathBuf::from(&record.original_path);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
+            // Records with a random id suffix (`q-<ms>-<hash>-<nonce>`) hold a canonical path,
+            // so a parent that no longer canonicalizes to itself was swapped for a symlink.
+            // Older records may hold non-canonical paths and skip this check.
+            if record.id.matches('-').count() >= 3 && fs::canonicalize(parent)? != parent {
+                return Err(SbkError::Io(std::io::Error::other(format!(
+                    "{} now resolves through a symbolic link; refusing to restore into it",
+                    parent.display()
+                ))));
+            }
         }
         // Never overwrite: a file now at the original path may be a newer, legitimate one.
         let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&dest).map_err(|e| {
@@ -1321,6 +1340,16 @@ mod tests {
         symlink(&elsewhere, &payload).unwrap();
         assert!(vault.restore_item(&rec.id).is_err());
         assert!(!elsewhere.exists());
+
+        // Nor through a parent directory swapped for a symlink.
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub/y.pkl"), b"y").unwrap();
+        let rec = vault.quarantine_file(&dir.join("sub/y.pkl"), "t").unwrap();
+        fs::remove_dir(dir.join("sub")).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
+        symlink(&elsewhere, dir.join("sub")).unwrap();
+        assert!(vault.restore_item(&rec.id).is_err());
+        assert!(!elsewhere.join("y.pkl").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1640,6 +1669,58 @@ mod tests {
             assert!(rce_detected("m.pkl", &pickle_p0(m, n)), "protocol 0 {m}.{n}");
             assert!(rce_detected("m.pkl", &pickle_p4(m, n)), "protocol 4 {m}.{n}");
         }
+    }
+
+    /// BINGET of a 4-byte memo index (LONG_BINGET).
+    fn long_get(out: &mut Vec<u8>, idx: u32) {
+        out.push(b'j');
+        out.extend_from_slice(&idx.to_le_bytes());
+    }
+
+    #[test]
+    fn large_benign_pickle_reusing_memoized_module_names_is_clean() {
+        // What CPython writes for [{"k0": 0, ...300k keys}, OrderedDict(), Counter()]:
+        // every key is memoized, and `collections` is fetched back from the memo.
+        let mut p = vec![0x80, 0x04, b']', 0x94, b'(', b'}', 0x94, b'('];
+        let mut memo = 2u32;
+        for i in 0..300_000u32 {
+            short_str(&mut p, &format!("k{i}"));
+            memo += 1;
+            p.extend_from_slice(b"J");
+            p.extend_from_slice(&i.to_le_bytes());
+        }
+        p.push(b'u');
+        let collections = memo;
+        short_str(&mut p, "collections");
+        short_str(&mut p, "OrderedDict");
+        p.extend_from_slice(b"\x93\x94)R\x94");
+        long_get(&mut p, collections);
+        short_str(&mut p, "Counter");
+        p.extend_from_slice(b"\x93\x94)R\x94e.");
+        let dets = SbkScanner::new().scan_bytes(Path::new("vocab.pkl"), &p);
+        assert!(dets.is_empty(), "{dets:?}");
+    }
+
+    #[test]
+    fn padding_the_memo_past_its_cap_does_not_hide_imports() {
+        let mut pad = vec![0x80, 0x04];
+        short_str(&mut pad, "pad");
+        pad.extend(std::iter::repeat_n(0x94, (1 << 20) + 16));
+        // A literal import after the padding is still judged.
+        let mut literal = pad.clone();
+        short_str(&mut literal, "os");
+        short_str(&mut literal, "system");
+        literal.extend_from_slice(b"\x93.");
+        let dets = SbkScanner::new().scan_bytes(Path::new("m.pkl"), &literal);
+        assert!(dets.iter().any(|d| d.rule_id == "SBK-AI-MODEL-RCE" && d.level == ThreatLevel::Critical), "{dets:?}");
+        // An operand fetched from past the cap is unknown: reported, but not as Critical.
+        let mut unknown = pad;
+        long_get(&mut unknown, (1 << 20) + 8);
+        short_str(&mut unknown, "system");
+        unknown.extend_from_slice(b"\x93.");
+        let dets = SbkScanner::new().scan_bytes(Path::new("m.pkl"), &unknown);
+        assert!(dets.iter().any(|d| d.rule_id == "SBK-AI-MODEL-UNINSPECTED" && d.level == ThreatLevel::Medium), "{dets:?}");
+        assert!(!dets.iter().any(|d| d.level == ThreatLevel::Critical), "{dets:?}");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! runs before any REDUCE), so judging the import list is far harder to evade than
 //! matching byte substrings.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// What a walk over one pickle stream found.
@@ -17,6 +17,9 @@ pub(crate) struct PickleWalk {
     pub extension_import: bool,
     /// The walk ended at STOP with every opcode understood.
     pub complete: bool,
+    /// A STACK_GLOBAL operand came from a memo slot past the bookkeeping cap, so the
+    /// import could not be resolved (not known to be computed either).
+    pub unresolved_import: bool,
     /// String bytes the walk copied (pushes plus memo stores); bounds walker memory.
     pub copied_bytes: usize,
 }
@@ -89,23 +92,33 @@ pub(crate) fn walk(data: &[u8]) -> PickleWalk {
     }
 }
 
-/// A tracked stack value: `Some(s)` for a short string, `None` for anything else.
-/// `Rc` makes memo stores and DUP a pointer copy, never a string copy.
-type Val = Option<Rc<str>>;
+/// A tracked stack value. `Rc` makes memo stores and DUP a pointer copy, never a string copy.
+#[derive(Clone)]
+enum Val {
+    /// A short string (a possible STACK_GLOBAL operand).
+    Str(Rc<str>),
+    /// Anything else, including strings too long to be module or attribute names.
+    Other,
+    /// Fetched from a memo slot the walker did not record (past its cap).
+    Unknown,
+}
 
 /// Longest string kept as a possible STACK_GLOBAL operand. Module and attribute names are
 /// short; a longer operand is treated as computed (and so flagged), never copied.
 const MAX_OPERAND_LEN: usize = 256;
 /// Bounds on walker bookkeeping, whatever the input: past them the walk stops as incomplete.
 const MAX_STACK: usize = 1 << 20;
-const MAX_MEMO: usize = 1 << 18;
+const MAX_MEMO: usize = 1 << 20;
 
 /// Walk one pickle up to and including STOP. `None` means malformed or truncated input
 /// (including a stack underflow, where the real unpickler would also stop).
 fn walk_one(r: &mut Reader, w: &mut PickleWalk) -> Option<()> {
-    let mut memo: HashMap<u64, Val> = HashMap::new();
-    // Python's MEMOIZE index is len(memo); counted separately so the map can stay capped.
+    // Memo keys (so MEMOIZE indexes match Python's len(memo)) and the values worth keeping:
+    // only strings and unknowns; a recorded key missing from `memo_vals` holds `Other`.
+    let mut memo_keys: HashSet<u64> = HashSet::new();
+    let mut memo_vals: HashMap<u64, Val> = HashMap::new();
     let mut memo_len: u64 = 0;
+    let mut memo_overflow = false;
     // The unpickler stack, modelled exactly for the opcodes that move values around, so
     // STACK_GLOBAL sees the same two operands the real unpickler would.
     let mut stack: Vec<Val> = Vec::new();
@@ -117,10 +130,10 @@ fn walk_one(r: &mut Reader, w: &mut PickleWalk) -> Option<()> {
     };
     let string = |w: &mut PickleWalk, b: &[u8]| -> Val {
         if b.len() > MAX_OPERAND_LEN {
-            return None;
+            return Val::Other;
         }
         w.copied_bytes += b.len();
-        Some(Rc::from(text(b)))
+        Val::Str(Rc::from(text(b)))
     };
     loop {
         let floor = marks.last().copied().unwrap_or(0);
@@ -144,12 +157,19 @@ fn walk_one(r: &mut Reader, w: &mut PickleWalk) -> Option<()> {
                 if avail == 0 {
                     return None;
                 }
-                let top = stack.last().cloned().flatten();
-                if op == 0x94 || !memo.contains_key(&idx) {
+                let top = stack.last().cloned().unwrap_or(Val::Other);
+                let known = memo_keys.contains(&idx);
+                if op == 0x94 || !known {
                     memo_len += 1;
                 }
-                if memo.len() < MAX_MEMO || memo.contains_key(&idx) {
-                    memo.insert(idx, top);
+                if known || memo_keys.len() < MAX_MEMO {
+                    memo_keys.insert(idx);
+                    match top {
+                        Val::Other => memo_vals.remove(&idx),
+                        v => memo_vals.insert(idx, v),
+                    };
+                } else {
+                    memo_overflow = true;
                 }
                 (0, None)
             }
@@ -159,7 +179,12 @@ fn walk_one(r: &mut Reader, w: &mut PickleWalk) -> Option<()> {
                     b'j' => r.uint(4)?,
                     _ => line_int(r.line()?)?,
                 };
-                (0, Some(memo.get(&idx).cloned().flatten()))
+                let v = match memo_vals.get(&idx) {
+                    Some(v) => v.clone(),
+                    None if !memo_keys.contains(&idx) && memo_overflow => Val::Unknown,
+                    None => Val::Other,
+                };
+                (0, Some(v))
             }
             // Strings (usable as STACK_GLOBAL operands).
             0x8c | b'U' => (0, Some(string(w, r.sized(1)?))),
@@ -174,20 +199,20 @@ fn walk_one(r: &mut Reader, w: &mut PickleWalk) -> Option<()> {
                 (0, Some(string(w, l)))
             }
             // Other operands.
-            b'C' | 0x8a => r.sized(1).map(|_| (0, Some(None)))?,
-            b'B' | 0x8b => r.sized(4).map(|_| (0, Some(None)))?,
-            0x8e | 0x96 => r.sized(8).map(|_| (0, Some(None)))?,
-            b'K' => r.take(1).map(|_| (0, Some(None)))?,
-            b'M' => r.take(2).map(|_| (0, Some(None)))?,
-            b'J' => r.take(4).map(|_| (0, Some(None)))?,
-            b'G' => r.take(8).map(|_| (0, Some(None)))?,
-            b'I' | b'L' | b'F' | b'P' => r.line().map(|_| (0, Some(None)))?,
+            b'C' | 0x8a => r.sized(1).map(|_| (0, Some(Val::Other)))?,
+            b'B' | 0x8b => r.sized(4).map(|_| (0, Some(Val::Other)))?,
+            0x8e | 0x96 => r.sized(8).map(|_| (0, Some(Val::Other)))?,
+            b'K' => r.take(1).map(|_| (0, Some(Val::Other)))?,
+            b'M' => r.take(2).map(|_| (0, Some(Val::Other)))?,
+            b'J' => r.take(4).map(|_| (0, Some(Val::Other)))?,
+            b'G' => r.take(8).map(|_| (0, Some(Val::Other)))?,
+            b'I' | b'L' | b'F' | b'P' => r.line().map(|_| (0, Some(Val::Other)))?,
             // Imports.
             b'c' => {
                 let m = text(r.line()?);
                 let n = text(r.line()?);
                 import(w, m, n);
-                (0, Some(None))
+                (0, Some(Val::Other))
             }
             // INST imports first, then instantiates with the values above the mark.
             b'i' => {
@@ -196,17 +221,18 @@ fn walk_one(r: &mut Reader, w: &mut PickleWalk) -> Option<()> {
                 import(w, m, n);
                 stack.truncate(floor);
                 marks.pop()?;
-                (0, Some(None))
+                (0, Some(Val::Other))
             }
             0x93 => {
                 if avail < 2 {
                     return None;
                 }
                 match (&stack[stack.len() - 2], &stack[stack.len() - 1]) {
-                    (Some(m), Some(n)) => import(w, m.to_string(), n.to_string()),
-                    _ => w.dynamic_import = true,
+                    (Val::Str(m), Val::Str(n)) => import(w, m.to_string(), n.to_string()),
+                    (Val::Other, _) | (_, Val::Other) => w.dynamic_import = true,
+                    _ => w.unresolved_import = true,
                 }
-                (2, Some(None))
+                (2, Some(Val::Other))
             }
             0x82..=0x84 => {
                 r.take(match op {
@@ -215,7 +241,7 @@ fn walk_one(r: &mut Reader, w: &mut PickleWalk) -> Option<()> {
                     _ => 4,
                 })?;
                 w.extension_import = true;
-                (0, Some(None))
+                (0, Some(Val::Other))
             }
             // Stack shuffles.
             b'(' => {
@@ -238,20 +264,20 @@ fn walk_one(r: &mut Reader, w: &mut PickleWalk) -> Option<()> {
                 if avail == 0 {
                     return None;
                 }
-                (0, Some(stack.last().cloned().flatten()))
+                (0, Some(stack.last().cloned().unwrap_or(Val::Other)))
             }
             // Pop everything above the mark.
             b'1' | b'e' | b'u' | 0x90 | b't' | b'l' | b'd' | 0x91 | b'o' => {
                 stack.truncate(floor);
                 marks.pop()?;
                 let pushes = matches!(op, b't' | b'l' | b'd' | 0x91 | b'o');
-                (0, pushes.then_some(None))
+                (0, pushes.then_some(Val::Other))
             }
             // Fixed arity: (values consumed, pushes a result).
-            b'N' | b'}' | b')' | b']' | 0x88 | 0x89 | 0x8f | 0x97 => (0, Some(None)),
-            0x85 | b'Q' | 0x98 => (1, Some(None)),
-            b'R' | 0x86 | 0x81 => (2, Some(None)),
-            0x87 | 0x92 => (3, Some(None)),
+            b'N' | b'}' | b')' | b']' | 0x88 | 0x89 | 0x8f | 0x97 => (0, Some(Val::Other)),
+            0x85 | b'Q' | 0x98 => (1, Some(Val::Other)),
+            b'R' | 0x86 | 0x81 => (2, Some(Val::Other)),
+            0x87 | 0x92 => (3, Some(Val::Other)),
             b'a' | b'b' => (1, None),
             b's' => (2, None),
             _ => return None,
