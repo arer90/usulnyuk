@@ -8,6 +8,10 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 ## [Unreleased]
 
 ### Added
+- The repository is a Claude Code plugin marketplace: `/plugin marketplace add arer90/usulnyuk`
+  then `/plugin install usulnyuk@usulnyuk` installs the full plugin (firewall hook, MCP server,
+  skills). `build_plugin_zips.py --check` keeps the entry's source and version in step. The README
+  has an install section per client.
 - Releases attach `usulnyuk-mcp.mcpb`, one MCP bundle with the macOS, Linux and Windows binaries
   (the manifest picks the right one and runs `usn mcp serve --scope readonly`), and a
   `server.json` for the MCP Registry that points at it with its SHA-256. Before this, the registry
