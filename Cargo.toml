@@ -17,6 +17,7 @@ members = [
     "crates/usn-mcp",
     "crates/usn-dashboard",
     "crates/usn-mobile",
+    "crates/usn-ffi",
     "crates/usn-cli",
 ]
 
@@ -84,6 +85,14 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Library build for the C API (`cargo build --profile ffi -p usn-ffi`): a panic must unwind so
+# `catch_unwind` turns it into an error instead of aborting the host (Python, Go, ...). Not
+# stripped: a stripped cdylib failed to load on macOS ("mis-aligned LINKEDIT string pool").
+[profile.ffi]
+inherits = "release"
+panic = "unwind"
+strip = false
 
 # Hybrid Low-Cost / High-Speed Optimization:
 # Keep binary compact (`z`) overall, while vectorizing hot crypto, hashing & Reed-Solomon crates at `opt-level = 3`!
