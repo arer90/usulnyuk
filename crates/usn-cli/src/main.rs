@@ -1978,6 +1978,7 @@ fn fetch_pack(from: &str) -> Result<(PathBuf, bool)> {
 /// symlink cannot redirect the download. The caller removes the directory afterwards.
 fn pack_download_path() -> Result<PathBuf> {
     let dir = std::env::temp_dir().join(format!("usn_intel_{:032x}", rand::random::<u128>()));
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
