@@ -1,0 +1,39 @@
+{
+  "manifest_version": "0.3",
+  "name": "usulnyuk",
+  "display_name": "Usulnyuk (usn)",
+  "version": "0.3.0",
+  "description": "Local security for AI agents: agent-action firewall, file and dependency scans, YARA rule checks and privacy scrubbing, as a read-only MCP server.",
+  "long_description": "Runs the `usn` binary on your machine as a read-only MCP server (`usn mcp serve --scope readonly --privacy strict`). Nothing is sent anywhere. Bundles macOS (Apple silicon), Linux (x86_64, static) and Windows (x86_64) builds.",
+  "author": {
+    "name": "arer90",
+    "url": "https://github.com/arer90"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/arer90/usulnyuk"
+  },
+  "homepage": "https://github.com/arer90/usulnyuk",
+  "license": "Apache-2.0",
+  "keywords": ["security", "antivirus", "agent-firewall", "yara", "mcp"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/usn-linux-x86_64-musl",
+    "mcp_config": {
+      "command": "${__dirname}/server/usn-linux-x86_64-musl",
+      "args": ["mcp", "serve", "--scope", "readonly", "--privacy", "strict"],
+      "env": {},
+      "platform_overrides": {
+        "darwin": {
+          "command": "${__dirname}/server/usn-macos-aarch64"
+        },
+        "win32": {
+          "command": "${__dirname}/server/usn-windows-x86_64.exe"
+        }
+      }
+    }
+  },
+  "compatibility": {
+    "platforms": ["darwin", "linux", "win32"]
+  }
+}

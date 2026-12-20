@@ -34,6 +34,7 @@ MANIFESTS = [
     "integrations/chatgpt/plugin/plugin.json",
     "gemini-extension.json",
     "integrations/gemini/gemini-extension.json",
+    "integrations/mcpb/manifest.json",
 ]
 
 # The repository root is itself installable as a Claude plugin; its skills must be the plugin's.
