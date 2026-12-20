@@ -165,9 +165,12 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
 
     fs::create_dir_all(&cfg.watch_dir)?;
     let mut dynamic_trap_names: HashSet<String> = HashSet::new();
+    let mut trap_hash_by_path: HashMap<PathBuf, String> = HashMap::new();
     if cfg.deploy_hwn_traps {
         // Reuse the traps of an earlier run; deploy only when none are there.
-        dynamic_trap_names = trap_names(&usn_hwn::ensure_traps_registered(&cfg.watch_dir)?);
+        let manifest = usn_hwn::ensure_traps_registered(&cfg.watch_dir)?;
+        dynamic_trap_names = trap_names(&manifest);
+        trap_hash_by_path = trap_hashes(&manifest);
     }
 
     // Set up OS-native real-time filesystem watcher (bounded queue; overflow triggers a rescan)
@@ -229,8 +232,14 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
                 let now = Instant::now();
                 for path in event.paths {
                     let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
-                    // Canary hits are never delayed; other paths are debounced.
-                    if is_canary_name(fname, &dynamic_trap_names) || debounce.admit(&path, now) {
+                    // Canary hits are never delayed; other paths are debounced. A trap whose
+                    // content is still as deployed is the guard's own write (FSEvents delivers
+                    // those after the watch starts), not a hit.
+                    let canary = is_canary_name(fname, &dynamic_trap_names);
+                    if canary && is_untouched_trap(&trap_hash_by_path, &path) {
+                        continue;
+                    }
+                    if canary || debounce.admit(&path, now) {
                         handle_fs_event(
                             &cfg,
                             db_conn.as_ref(),
@@ -295,6 +304,7 @@ pub fn run_guard(cfg: GuardConfig) -> anyhow::Result<GuardRunSummary> {
             if cfg.deploy_hwn_traps {
                 if let Ok(m) = usn_hwn::ensure_traps_registered(&cfg.watch_dir) {
                     dynamic_trap_names = trap_names(&m);
+                    trap_hash_by_path = trap_hashes(&m);
                 }
             }
             let _ = watcher.unwatch(&cfg.watch_dir);
@@ -366,6 +376,17 @@ fn trap_names(manifest: &usn_hwn::TrapManifest) -> HashSet<String> {
         .iter()
         .filter_map(|t| Path::new(&t.path).file_name().and_then(|s| s.to_str()).map(str::to_string))
         .collect()
+}
+
+fn trap_hashes(manifest: &usn_hwn::TrapManifest) -> HashMap<PathBuf, String> {
+    manifest.traps.iter().map(|t| (PathBuf::from(&t.path), t.expected_blake3.clone())).collect()
+}
+
+/// True when `path` is a deployed trap whose content still matches its manifest hash.
+fn is_untouched_trap(trap_hash_by_path: &HashMap<PathBuf, String>, path: &Path) -> bool {
+    trap_hash_by_path
+        .get(path)
+        .is_some_and(|expected| fs::read(path).is_ok_and(|b| usn_crypto::blake3_hex(&b) == *expected))
 }
 
 /// Decoy names: deployed traps plus the fixed canary names.
@@ -1216,5 +1237,20 @@ mod tests {
         if usn_sbk::tripwire::usn_home().is_some() {
             assert!(!quarantine_dir(&cfg).starts_with("/var/www"), "{:?}", quarantine_dir(&cfg));
         }
+    }
+
+    #[test]
+    fn own_trap_writes_are_not_live_hits_but_changes_are() {
+        let base = test_base("ownwrite");
+        let manifest = usn_hwn::deploy_traps(&base).unwrap();
+        let hashes = trap_hashes(&manifest);
+        let trap = PathBuf::from(&manifest.traps[0].path);
+        assert!(is_untouched_trap(&hashes, &trap), "event from deploying the trap itself");
+        fs::write(&trap, b"encrypted").unwrap();
+        assert!(!is_untouched_trap(&hashes, &trap));
+        fs::remove_file(&trap).unwrap();
+        assert!(!is_untouched_trap(&hashes, &trap));
+        assert!(!is_untouched_trap(&hashes, &base.join("USN_CANARY_unlisted.txt")));
+        let _ = fs::remove_dir_all(&base);
     }
 }
