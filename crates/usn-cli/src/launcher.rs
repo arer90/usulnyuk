@@ -35,7 +35,6 @@ use usn_selfprotect::{
     generate_launchd_watchdog_plist, generate_systemd_watchdog_unit, harden_process_memory,
     seal_golden_anchor,
 };
-use usn_vuln::audit_directory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -236,7 +235,10 @@ pub fn run_profile(opts: LaunchOptions) -> anyhow::Result<LaunchReport> {
                 &db,
             );
             initial_scan_detections = rep.detections.len();
-            let v = audit_directory(&watch_dir, false);
+            let feed = usn_intel::default_intel_dir()
+                .and_then(|d| usn_intel::load_cve_feed(&d.join("usulnyuk.db")).ok())
+                .unwrap_or_default();
+            let v = usn_vuln::audit_directory_with_feed(&watch_dir, false, &feed);
             vuln_findings = v.findings.len();
         }
         LaunchProfile::Server => {

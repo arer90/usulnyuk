@@ -7,6 +7,7 @@
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
@@ -136,6 +137,35 @@ const HIGH_RISK_LOCAL_PORTS: &[(u16, &str, Severity, &str)] = &[
 ];
 
 pub fn audit_directory(root: &Path, check_local_ports: bool) -> VulnAuditReport {
+    audit_directory_with_feed(root, check_local_ports, &[])
+}
+
+/// An advisory from a signed intel pack. `affected` is either a legacy version prefix
+/// (`"0.6."`) or OSV ranges: `osv:` then `;`-separated ranges of `,`-joined bounds
+/// (`>=1.2.0,<1.4.3`, `<=1.4.0`) or exact versions (`=1.0.1`). `>=0` alone means every version.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FeedAdvisory {
+    pub id: String,
+    pub ecosystem: String,
+    pub package: String,
+    pub affected: String,
+    pub severity: String,
+    pub summary: String,
+    pub remediation: String,
+}
+
+/// [`audit_directory`] that also checks dependencies against intel-feed advisories.
+pub fn audit_directory_with_feed(
+    root: &Path,
+    check_local_ports: bool,
+    feed: &[FeedAdvisory],
+) -> VulnAuditReport {
+    let mut by_pkg: HashMap<(&str, String), Vec<&FeedAdvisory>> = HashMap::new();
+    for adv in feed {
+        let pkg = normalize_package(&adv.ecosystem, &adv.package);
+        by_pkg.entry((adv.ecosystem.as_str(), pkg)).or_default().push(adv);
+    }
+    let feed = Feed(by_pkg);
     let mut findings = Vec::new();
 
     for entry in WalkDir::new(root)
@@ -148,9 +178,9 @@ pub fn audit_directory(root: &Path, check_local_ports: bool) -> VulnAuditReport 
         }
         let fname = entry.file_name().to_string_lossy();
         match fname.as_ref() {
-            "requirements.txt" => scan_requirements_txt(entry.path(), &mut findings),
-            "package-lock.json" => scan_package_lock(entry.path(), &mut findings),
-            "Cargo.lock" => scan_cargo_lock(entry.path(), &mut findings),
+            "requirements.txt" => scan_requirements_txt(entry.path(), &feed, &mut findings),
+            "package-lock.json" => scan_package_lock(entry.path(), &feed, &mut findings),
+            "Cargo.lock" => scan_cargo_lock(entry.path(), &feed, &mut findings),
             ".env" | ".env.production" => check_secret_file_permissions(entry.path(), &mut findings),
             _ => {}
         }
@@ -184,11 +214,11 @@ pub fn audit_directory(root: &Path, check_local_ports: bool) -> VulnAuditReport 
     }
 }
 
-fn scan_requirements_txt(path: &Path, findings: &mut Vec<VulnFinding>) {
+fn scan_requirements_txt(path: &Path, feed: &Feed, findings: &mut Vec<VulnFinding>) {
     let Ok(content) = fs::read_to_string(path) else {
         return;
     };
-    let re = Regex::new(r"(?i)^([a-z0-9_\-]+)\s*[=~<>!]+\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap();
+    let re = Regex::new(r"(?i)^([a-z0-9_\-\.]+)\s*([=~<>!]+)\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)").unwrap();
     for line in content.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -196,13 +226,17 @@ fn scan_requirements_txt(path: &Path, findings: &mut Vec<VulnFinding>) {
         }
         if let Some(cap) = re.captures(trimmed) {
             let pkg = cap[1].to_lowercase();
-            let ver = &cap[2];
+            let ver = &cap[3];
             match_advisory("python", &pkg, ver, path, findings);
+            // A feed range needs the installed version; only `==`/`===` pins say what it is.
+            if matches!(&cap[2], "==" | "===") {
+                feed.check("python", &pkg, ver, path, findings);
+            }
         }
     }
 }
 
-fn scan_package_lock(path: &Path, findings: &mut Vec<VulnFinding>) {
+fn scan_package_lock(path: &Path, feed: &Feed, findings: &mut Vec<VulnFinding>) {
     let Ok(content) = fs::read_to_string(path) else {
         return;
     };
@@ -214,12 +248,13 @@ fn scan_package_lock(path: &Path, findings: &mut Vec<VulnFinding>) {
             let pkg = k.rsplit("node_modules/").next().unwrap_or(k).to_lowercase();
             if let Some(ver) = v.get("version").and_then(|s| s.as_str()) {
                 match_advisory("npm", &pkg, ver, path, findings);
+                feed.check("npm", &pkg, ver, path, findings);
             }
         }
     }
 }
 
-fn scan_cargo_lock(path: &Path, findings: &mut Vec<VulnFinding>) {
+fn scan_cargo_lock(path: &Path, feed: &Feed, findings: &mut Vec<VulnFinding>) {
     let Ok(content) = fs::read_to_string(path) else {
         return;
     };
@@ -231,8 +266,149 @@ fn scan_cargo_lock(path: &Path, findings: &mut Vec<VulnFinding>) {
             let name = p.get("name").and_then(|s| s.as_str()).unwrap_or("");
             let ver = p.get("version").and_then(|s| s.as_str()).unwrap_or("");
             match_advisory("cargo", &name.to_lowercase(), ver, path, findings);
+            feed.check("cargo", &name.to_lowercase(), ver, path, findings);
         }
     }
+}
+
+struct Feed<'a>(HashMap<(&'a str, String), Vec<&'a FeedAdvisory>>);
+
+impl Feed<'_> {
+    fn check(&self, ecosystem: &str, pkg: &str, ver: &str, path: &Path, findings: &mut Vec<VulnFinding>) {
+        let Some(advs) = self.0.get(&(ecosystem, normalize_package(ecosystem, pkg))) else {
+            return;
+        };
+        for adv in advs {
+            if !version_affected(&adv.affected, ver) {
+                continue;
+            }
+            findings.push(VulnFinding {
+                id: adv.id.clone(),
+                category: format!("dependency-cve:{ecosystem}"),
+                severity: match adv.severity.to_ascii_uppercase().as_str() {
+                    "CRITICAL" => Severity::Critical,
+                    "HIGH" => Severity::High,
+                    "LOW" => Severity::Low,
+                    _ => Severity::Medium,
+                },
+                target: format!("{} ({}=={})", path.display(), pkg, ver),
+                summary: adv.summary.clone(),
+                remediation: adv.remediation.clone(),
+            });
+        }
+    }
+}
+
+/// PyPI treats case, `-`, `_` and `.` in names as the same (PEP 503); other ecosystems only case.
+fn normalize_package(ecosystem: &str, pkg: &str) -> String {
+    let lower = pkg.to_ascii_lowercase();
+    if ecosystem == "python" {
+        lower.replace(['_', '.'], "-")
+    } else {
+        lower
+    }
+}
+
+/// Whether `ver` falls in `spec` (see [`FeedAdvisory::affected`]).
+pub fn version_affected(spec: &str, ver: &str) -> bool {
+    let Some(ranges) = spec.strip_prefix("osv:") else {
+        return !spec.is_empty() && ver.starts_with(spec);
+    };
+    let v = version_key(ver);
+    ranges.split(';').filter(|r| !r.is_empty()).any(|range| {
+        range.split(',').all(|bound| {
+            let (op, b) = if let Some(b) = bound.strip_prefix(">=") {
+                (">=", b)
+            } else if let Some(b) = bound.strip_prefix("<=") {
+                ("<=", b)
+            } else if let Some(b) = bound.strip_prefix('<') {
+                ("<", b)
+            } else if let Some(b) = bound.strip_prefix('=') {
+                ("=", b)
+            } else {
+                return false;
+            };
+            let ord = compare_keys(&v, &version_key(b));
+            match op {
+                ">=" => ord.is_ge(),
+                "<=" => ord.is_le(),
+                "<" => ord.is_lt(),
+                _ => ord.is_eq(),
+            }
+        })
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Part {
+    Num(u64),
+    Word(String),
+}
+
+/// Split a version into numbers and words; separators and `+build` metadata are dropped.
+fn version_key(ver: &str) -> Vec<Part> {
+    let ver = ver.trim().trim_start_matches(['v', 'V']);
+    let ver = ver.split('+').next().unwrap_or(ver);
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let flush = |cur: &mut String, parts: &mut Vec<Part>| {
+        if cur.is_empty() {
+            return;
+        }
+        parts.push(match cur.parse::<u64>() {
+            Ok(n) => Part::Num(n),
+            Err(_) => Part::Word(cur.to_ascii_lowercase()),
+        });
+        cur.clear();
+    };
+    for c in ver.chars() {
+        if c.is_ascii_alphanumeric() {
+            if !cur.is_empty() && cur.chars().all(|d| d.is_ascii_digit()) != c.is_ascii_digit() {
+                flush(&mut cur, &mut parts);
+            }
+            cur.push(c);
+        } else {
+            flush(&mut cur, &mut parts);
+        }
+    }
+    flush(&mut cur, &mut parts);
+    parts
+}
+
+/// Rank of a word against the end of a release: pre-releases below 0, `post` above.
+fn word_rank(w: &str) -> i8 {
+    match w {
+        "dev" => -4,
+        "a" | "alpha" => -3,
+        "b" | "beta" => -2,
+        "post" | "r" | "rev" => 1,
+        _ => -1, // rc, c, pre, preview and unknown semver pre-release tags
+    }
+}
+
+fn compare_keys(a: &[Part], b: &[Part]) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    // What follows the shorter version decides: a number or `post` makes the longer one newer
+    // (1.0.1 > 1.0), a pre-release tag makes it older (1.0rc1 < 1.0).
+    let tail = |p: &Part| match p {
+        Part::Num(_) => Ordering::Greater,
+        Part::Word(w) => word_rank(w).cmp(&0),
+    };
+    for i in 0..a.len().max(b.len()) {
+        let ord = match (a.get(i), b.get(i)) {
+            (Some(x), None) => return tail(x),
+            (None, Some(y)) => return tail(y).reverse(),
+            (Some(Part::Num(x)), Some(Part::Num(y))) => x.cmp(y),
+            (Some(Part::Num(_)), Some(Part::Word(w))) => if word_rank(w) > 0 { Ordering::Less } else { Ordering::Greater },
+            (Some(Part::Word(w)), Some(Part::Num(_))) => if word_rank(w) > 0 { Ordering::Greater } else { Ordering::Less },
+            (Some(Part::Word(x)), Some(Part::Word(y))) => word_rank(x).cmp(&word_rank(y)).then_with(|| x.cmp(y)),
+            (None, None) => Ordering::Equal,
+        };
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    Ordering::Equal
 }
 
 fn match_advisory(

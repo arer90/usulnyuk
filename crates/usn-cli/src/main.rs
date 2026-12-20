@@ -34,8 +34,8 @@ use usn_guard::{
     GuardConfig, GuardIncident, GuardMode,
 };
 use usn_intel::{
-    apply_offline_update_pack_checked, compile_feeds_to_signed_bundle, export_offline_update_pack_with,
-    validate_ai_proposed_yara, PackRelease,
+    apply_offline_update_pack_checked, compile_feeds_to_signed_bundle, default_intel_dir, export_offline_update_pack_with,
+    load_cve_feed, validate_ai_proposed_yara, PackRelease,
 };
 
 /// Public channel for signed intel packs (hashes and rules only, never samples).
@@ -74,7 +74,7 @@ use usn_storage::{
     check_disk_health, protect_file, safe_rescue_file, verify_and_heal, DEFAULT_DATA_SHARDS,
     DEFAULT_PARITY_SHARDS,
 };
-use usn_vuln::audit_directory;
+use usn_vuln::{audit_directory, audit_directory_with_feed};
 
 #[derive(Parser)]
 #[command(
@@ -569,6 +569,9 @@ enum VulnCmd {
         path: PathBuf,
         #[arg(long)]
         check_ports: bool,
+        /// Intel feed DB with CVE advisories (default: $USN_HOME/intel/usulnyuk.db, if present)
+        #[arg(long)]
+        intel_db: Option<PathBuf>,
     },
 }
 
@@ -930,8 +933,10 @@ enum IntelCmd {
         /// Default: the official key built into usn.
         #[arg(long)]
         pinned_key: Option<PathBuf>,
-        #[arg(long, default_value = "./usulnyuk.db")]
-        db: PathBuf,
+        /// Feed database (default: $USN_HOME/intel/usulnyuk.db, which scanners read)
+        #[arg(long)]
+        db: Option<PathBuf>,
+        /// Where the pack's YARA rules go (default: $USN_HOME/intel/rules when --db is not given)
         #[arg(long)]
         yara_out_dir: Option<PathBuf>,
         #[arg(long)]
@@ -977,6 +982,17 @@ enum McpCmd {
 }
 
 fn main() -> Result<()> {
+    // ML-DSA-65 keys and signatures are large stack values; Windows gives the main thread only
+    // 1 MiB, which `keygen` and pack signing overflowed. Run everything on a 16 MiB stack.
+    std::thread::Builder::new()
+        .name("usn".into())
+        .stack_size(16 << 20)
+        .spawn(run)?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Commands::Start { profile, args } => {
@@ -1220,8 +1236,20 @@ fn main() -> Result<()> {
             }
         },
         Commands::Vuln { cmd } => match cmd {
-            VulnCmd::Audit { path, check_ports } => {
-                let rep = audit_directory(&path, check_ports);
+            VulnCmd::Audit { path, check_ports, intel_db } => {
+                let feed = match intel_db.or_else(|| default_intel_dir().map(|d| d.join("usulnyuk.db"))) {
+                    Some(p) => {
+                        let feed = load_cve_feed(&p)?;
+                        if feed.is_empty() {
+                            eprintln!("intel feed: none at {} (run `usn intel update`)", p.display());
+                        } else {
+                            eprintln!("intel feed: {} advisories from {}", feed.len(), p.display());
+                        }
+                        feed
+                    }
+                    None => Vec::new(),
+                };
+                let rep = audit_directory_with_feed(&path, check_ports, &feed);
                 println!("{}", serde_json::to_string_pretty(&rep)?);
             }
         },
@@ -1375,6 +1403,13 @@ fn main() -> Result<()> {
                 let pinned = match pinned_key.or_else(|| std::env::var_os("USN_INTEL_PINNED_KEY").map(PathBuf::from)) {
                     Some(key_path) => HybridVerifyKey::load_from_file(&key_path)?,
                     None => builtin_intel_key()?,
+                };
+                let (db, yara_out_dir) = match db {
+                    Some(db) => (db, yara_out_dir),
+                    None => {
+                        let dir = intel_dir()?;
+                        (dir.join("usulnyuk.db"), yara_out_dir.or_else(|| Some(dir.join("rules"))))
+                    }
                 };
                 let (pack_path, downloaded) = fetch_pack(&from)?;
                 let mut database = UsnDatabase::open(&db)?;
@@ -1942,6 +1977,20 @@ fn build_launch_options(
         alert_webhook: args.alert_webhook,
         home_override: None,
     }
+}
+
+/// `$USN_HOME/intel`, created owner-only.
+fn intel_dir() -> Result<PathBuf> {
+    let dir = default_intel_dir().ok_or_else(|| anyhow::anyhow!("no home directory (set USN_HOME or pass --db)"))?;
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir)?;
+    Ok(dir)
 }
 
 fn pack_state_path(db: &std::path::Path) -> PathBuf {

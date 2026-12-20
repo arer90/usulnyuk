@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 use usn_crypto::{HybridSignature, HybridSigningKeypair, HybridVerifyKey};
 use usn_db::{CveRecord, ThreatBundlePayload, ThreatHashRecord, UsnDatabase};
@@ -451,6 +451,41 @@ pub fn parse_threat_csv(csv_text: &str, source: &str) -> Vec<ThreatHashRecord> {
         }
     }
     out
+}
+
+/// Where `usn intel update` keeps the applied feed by default: `$USN_HOME/intel`, else
+/// `~/.usulnyuk/intel`. Scanners read the CVE DB and rules from here.
+pub fn default_intel_dir() -> Option<PathBuf> {
+    default_intel_dir_from(
+        std::env::var_os("USN_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from),
+    )
+}
+
+fn default_intel_dir_from(usn_home: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    usn_home.or_else(|| home.map(|h| h.join(".usulnyuk"))).map(|h| h.join("intel"))
+}
+
+/// CVE advisories from an applied intel DB, ready for `usn_vuln::audit_directory_with_feed`.
+/// A missing DB yields an empty feed and is not created.
+pub fn load_cve_feed(db_path: &Path) -> Result<Vec<usn_vuln::FeedAdvisory>, IntelError> {
+    if !db_path.is_file() {
+        return Ok(Vec::new());
+    }
+    let db = UsnDatabase::open(db_path)?;
+    Ok(db
+        .all_cves()?
+        .into_iter()
+        .map(|c| usn_vuln::FeedAdvisory {
+            id: c.cve_id,
+            ecosystem: c.ecosystem,
+            package: c.package,
+            affected: c.affected_prefix,
+            severity: c.severity,
+            summary: c.summary,
+            remediation: c.remediation,
+        })
+        .collect())
 }
 
 /// Parse OSV-style CVE JSON array (`[{cve_id, ecosystem, package, affected_prefix, severity, summary, remediation}]`).
@@ -991,6 +1026,49 @@ mod tests {
         assert!(!contains_bytes(b"", b"a"));
     }
     use super::*;
+
+    #[test]
+    fn cve_feed_from_a_db_drives_the_dependency_audit() {
+        let dir = std::env::temp_dir().join(format!("usn_intel_feed_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("intel.db");
+        let db = UsnDatabase::open(&db_path).unwrap();
+        db.upsert_cve(&CveRecord {
+            cve_id: "GHSA-test".into(),
+            ecosystem: "python".into(),
+            package: "jinja2".into(),
+            affected_prefix: "osv:>=0,<3.1.3".into(),
+            severity: "HIGH".into(),
+            summary: "test".into(),
+            remediation: "upgrade".into(),
+        })
+        .unwrap();
+        drop(db);
+
+        let feed = load_cve_feed(&db_path).unwrap();
+        assert_eq!(feed.len(), 1);
+        let proj = dir.join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(proj.join("requirements.txt"), "jinja2==3.1.2\n").unwrap();
+        let rep = usn_vuln::audit_directory_with_feed(&proj, false, &feed);
+        assert!(rep.findings.iter().any(|f| f.id == "GHSA-test"));
+
+        // A missing DB is an empty feed, and it is not created.
+        let missing = dir.join("none.db");
+        assert!(load_cve_feed(&missing).unwrap().is_empty());
+        assert!(!missing.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_intel_dir_lives_under_usn_home() {
+        let d = default_intel_dir_from(Some("/srv/usn".into()), Some("/home/u".into())).unwrap();
+        assert_eq!(d, PathBuf::from("/srv/usn/intel"));
+        let d = default_intel_dir_from(None, Some("/home/u".into())).unwrap();
+        assert_eq!(d, PathBuf::from("/home/u/.usulnyuk/intel"));
+        assert!(default_intel_dir_from(None, None).is_none());
+    }
 
     #[test]
     fn yara_engine_detects_rootkit_mcp_poisoning_and_upx_elf() {
