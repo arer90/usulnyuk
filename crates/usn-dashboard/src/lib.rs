@@ -450,11 +450,10 @@ pub fn serve_dashboard(cfg: DashboardConfig) -> anyhow::Result<()> {
     );
 
     for stream in listener.incoming().flatten() {
-        // Reserve a slot atomically: a separate load and fetch_add can overshoot the cap.
-        if active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_CONCURRENT).then_some(n + 1))
-            .is_err()
-        {
+        // Reserve a slot atomically (a separate load and fetch_add can overshoot the cap);
+        // give it back at once when the server is full.
+        if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT {
+            active.fetch_sub(1, Ordering::AcqRel);
             let mut s = stream;
             let _ = write_response(&mut s, "503 Service Unavailable", "application/json", b"{\"error\":\"busy\"}");
             continue;

@@ -695,11 +695,10 @@ pub fn serve_http_hardened(
         "usulnyuk-mcp HTTP listening on http://{bind_addr}/mcp (scope={scope:?}, privacy={privacy:?}, auth=Bearer, timeout=5s, max_conn={MAX_CONCURRENT})"
     );
     for stream in listener.incoming().flatten() {
-        // Reserve a slot atomically: a separate load and fetch_add can overshoot the cap.
-        if active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_CONCURRENT).then_some(n + 1))
-            .is_err()
-        {
+        // Reserve a slot atomically (a separate load and fetch_add can overshoot the cap);
+        // give it back at once when the server is full.
+        if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT {
+            active.fetch_sub(1, Ordering::AcqRel);
             let mut s = stream;
             let _ = write_http_json(
                 &mut s,
