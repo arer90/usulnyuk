@@ -1,26 +1,21 @@
 ---
 name: sbk-yara-privacy
-description: Use when drafting or validating YARA malware and ransomware rules with Usulnyuk's SBK (Saebyeok / 새벽) deterministic validator, or when scrubbing usernames, IP addresses, emails, keys and tokens from logs before sharing them.
+description: Use when drafting or reviewing YARA malware and ransomware rules against Usulnyuk's SBK (Saebyeok / 새벽) rule-quality criteria, or when removing usernames, IP addresses, emails, keys and tokens from logs before sharing them.
 ---
 
-# SBK (Saebyeok / 새벽) — YARA Validation and Privacy Scrubbing
+# SBK (Saebyeok / 새벽) — YARA Rule Review and Log Redaction
 
-## Workflow A — YARA rule audit
+This skill is a guide: Claude reviews and edits text itself. It runs nothing.
 
-1. **Write a well-scoped rule**: a clear identifier, a `meta` block (`author`, `description`, `severity`), specific `strings` (no short generic literals under 6 bytes or common OS strings) and a bounded `condition`. Keep live payloads and real secrets out of the rule.
-2. **Stay inside the supported condition grammar**: `$id`, `not`, `and`, `or`, parentheses, `any of them`, `all of them`, `N of them`, and `any|all|N of ($a, $prefix*)`, keywords in lowercase. The validator rejects rules that use other syntax (hex wildcards `??`, jumps, `filesize`, `#a`, `@a`, ...), and scanners skip them, rather than loosening the condition.
-3. **Validate with `usn intel verify-rule <file.yar>`**: save the full rule to a temporary file first. It checks syntax, over-broad literals and hits on a benign corpus. Revise and re-run until it is accepted.
-4. **Deliver** the accepted rule in a fenced `yara` block with the validator result.
+## Workflow A — YARA rule review
 
-## Workflow B — Log and PII scrubbing
+1. **Shape**: a clear identifier, a `meta` block (`author`, `description`, `severity`), specific `strings` and a bounded `condition`.
+2. **Avoid false positives**: no literals under 6 bytes, no common operating-system or library strings, and no condition that one generic string can satisfy.
+3. **Keep the condition simple** so every scanner reads it the same way: `$id`, `not`, `and`, `or`, parentheses, `any of them`, `all of them`, `N of them` and `any|all|N of ($a, $prefix*)`, keywords in lowercase. Flag hex wildcards, jumps, `filesize`, `#a` and `@a` as needing a scanner that supports them.
+4. **Keep it safe**: no live payloads or real secrets in strings or comments.
+5. **Deliver** the rule in a fenced `yara` block with a short list of what was checked and anything left for the user to test.
 
-1. Run `usn privacy scrub --mode strict` on the raw text (strict mode: usernames, IPv4/IPv6, emails, PEM keys, API/AWS/Bearer/JWT tokens). It runs locally and sends nothing. Pass the text with a quoted heredoc so the shell never expands it:
+## Workflow B — Log redaction
 
-```bash
-usn privacy scrub --mode strict "$(cat <<'USN_EOF'
-<raw text>
-USN_EOF
-)"
-```
-
-2. Return the scrubbed output verbatim and list which categories were redacted.
+1. Replace usernames, IPv4 and IPv6 addresses, emails, PEM private keys, and API, AWS, Bearer and JWT tokens with labels such as `[REDACTED_IP]` and `[REDACTED_TOKEN]`.
+2. Keep the structure of the log so it stays useful, return the redacted text, and list which categories were removed. Tell the user to check it before sharing, since pattern-based redaction can miss values.

@@ -1,24 +1,22 @@
 # Usulnyuk (어슬녘)
 
-Usulnyuk is an ultra-light, zero-telemetry security and AI defense toolkit organized around two complementary engines: **SBK (Saebyeok / 새벽)** for AI-agent firewalling, deterministic YARA rule validation, and strict PII scrubbing, and **HWN (Hwanghon / 황혼)** for cloaked original-value deception masking and isolated resilience red-team benchmarks.
+Usulnyuk is a security and AI defense toolkit organized around two engines: **SBK (Saebyeok / 새벽)** for AI-agent firewalling, YARA rule quality and PII scrubbing, and **HWN (Hwanghon / 황혼)** for deception masking and red-team review.
 
 ## Directory edition
 
-This is the Claude plugin directory edition: read-only skills. It has no hooks and no MCP server. The skills only run read-only `usn` checks on your own machine: they do not download anything, upload anything, or change files or settings. `usn` itself comes from this project's [GitHub releases](https://github.com/arer90/usulnyuk/releases/latest).
-
-Threat-intel updates, quarantine, canary traps, real-time watching and the pre-execution firewall hook change the machine, so this edition leaves them out; the project README on GitHub describes them.
+This is the Claude plugin directory edition: guide-only skills. It has no hooks, no MCP server and no scripts, and its skills run no commands. Claude follows the guides with its own reading and writing; nothing is downloaded, uploaded, installed or changed.
 
 ## Capabilities
 
-- **SBK Firewall (`sbk-firewall`)**: judges proposed agent actions (destructive deletes, download-and-execute, encoded or obfuscated execution, exfiltration, reverse shells, persistence, defense evasion, secret reads).
-- **SBK Scan and Audit (`sbk-scan-audit`)**: malware, webshell and malicious AI-model scans, dependency audits against OSV advisories for PyPI, npm and crates.io and download checks.
-- **SBK YARA and Privacy (`sbk-yara-privacy`)**: validates YARA rules (syntax, over-broad strings, benign-corpus hits) and scrubs PII, IP addresses, keys and tokens from logs.
-- **HWN Deception (`hwn-deception`)**: cloaked original-value masking with watermarked decoys, and checks of existing canary traps.
-- **HWN Red-Team (`hwn-redteam`)**: a sandboxed 12-scenario MITRE ATT&CK, OWASP Agentic AI and resilience scorecard.
+- **SBK Firewall (`sbk-firewall`)**: judges a proposed agent action against risk categories (destructive deletes, download-and-execute, encoded or obfuscated execution, secret reads, exfiltration, reverse shells, persistence, defense evasion) and suggests a safer command.
+- **SBK Scan and Audit (`sbk-scan-audit`)**: review criteria for dependencies, webshells, risky AI model files and suspicious downloads.
+- **SBK YARA and Privacy (`sbk-yara-privacy`)**: YARA rule quality review and log redaction of usernames, IP addresses, emails, keys and tokens.
+- **HWN Deception (`hwn-deception`)**: design guide for cloaked masking, watermarked decoys and canary files.
+- **HWN Red-Team (`hwn-redteam`)**: a tabletop review of a setup against 12 MITRE ATT&CK, OWASP Agentic AI and resilience scenarios.
 
-## How it runs
+## More
 
-- Checks run locally through `usn` on your PATH and only read: files, logs and code are not uploaded, and nothing is downloaded or changed.
+The project page describes the full toolkit.
 
 ## License
 

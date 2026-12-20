@@ -1,14 +1,15 @@
 ---
 name: hwn-deception
-description: Use when demonstrating or designing Usulnyuk's HWN (Hwanghon / 황혼) deception: cloaked original-value masking, watermarked decoys for hijacked AI agents, and ransomware canary traps.
+description: Use when explaining or designing Usulnyuk's HWN (Hwanghon / 황혼) deception: cloaked original-value masking, watermarked decoys for hijacked AI agents, and ransomware canary files.
 ---
 
-# HWN (Hwanghon / 황혼) — Masking, Decoys and Canary Traps
+# HWN (Hwanghon / 황혼) — Masking, Decoys and Canaries
 
-HWN is the deception half of Usulnyuk: a hijacked agent gets traceable decoys instead of real values, and ransomware trips canary files before it reaches real data.
+This skill is a design guide. It runs nothing and creates no files.
 
 ## Workflow
 
-1. **Show cloaked masking with `usn hwn cloak-demo`**: a trusted caller gets the real sample value, a prompt-injected agent gets a watermarked decoy. Decoys never work on real services, and handing one out is logged, so a leak can be traced.
-2. **Check traps with `usn hwn verify-traps <dir>`**: reports canaries and honey-tokens that were changed, encrypted or removed. It errors if the folder has no traps; then say none are deployed there.
-3. **Explain the strategy**: masking prevents silent theft even from a compromised AI session; watermarks give fast attribution; canaries catch mass encryption early.
+1. **Cloaked masking**: a trusted caller gets the real value; an untrusted or prompt-injected agent gets a realistic decoy instead of an error, so an attacker cannot tell it was stopped.
+2. **Watermarked decoys**: each decoy carries a unique mark and never works on a real service. Logging which caller received which decoy lets a later leak be traced to its source.
+3. **Canary files**: randomized decoy files placed among real data. Any change, encryption or removal of a canary is an early sign of mass encryption, before real files are reached.
+4. **Design advice**: keep decoys plausible, keep the decoy registry readable only by the defender, and decide in advance what a tripped canary should do (alert, or stop the process that touched it).
