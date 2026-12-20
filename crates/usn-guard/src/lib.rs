@@ -541,21 +541,24 @@ mod tests {
         };
 
         let watch_clone = watch_dir.clone();
+        let log_clone = log_file.clone();
         let attacker = std::thread::spawn(move || {
-            // Wait deterministically until guard finishes self-heal and deploys traps (avoids CI race)
-            let manifest = watch_clone.join(".usn_hwn_traps.json");
-            for _ in 0..80 {
-                if manifest.exists() {
+            // The trap manifest is written before the watcher starts, and macOS FSEvents
+            // starts asynchronously, so a file dropped right after the manifest appears can
+            // be missed. Rewrite the webshell until guard logs it: that proves the watcher is live.
+            let webshell =
+                usn_sbk::fixtures::php_webshell(usn_sbk::fixtures::PhpSample::EvalB64PostP);
+            for _ in 0..40 {
+                // 1. Drop PHP webshell
+                let _ = fs::write(watch_clone.join("evil.php"), &webshell);
+                std::thread::sleep(Duration::from_millis(100));
+                let logged = fs::read_to_string(&log_clone)
+                    .map(|s| s.contains("SBK-WEBSHELL-PHP"))
+                    .unwrap_or(false);
+                if logged {
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(50));
             }
-            std::thread::sleep(Duration::from_millis(150));
-            // 1. Drop PHP webshell
-            let _ = fs::write(
-                watch_clone.join("evil.php"),
-                usn_sbk::fixtures::php_webshell(usn_sbk::fixtures::PhpSample::EvalB64PostP),
-            );
             // 2. Encrypt head canary
             let high_ent: Vec<u8> = (0..4096).map(|i| ((i * 197 + 17) % 256) as u8).collect();
             let _ = fs::write(
