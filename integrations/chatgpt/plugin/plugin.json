@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "usulnyuk",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Demo of the Usulnyuk local security toolkit: shows real SBK agent-firewall, YARA validation and HWN masking results on built-in samples. Your own data is checked only by the local usn binary.",
   "author": {
     "name": "arer90",

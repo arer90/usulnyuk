@@ -1,6 +1,6 @@
 {
   "name": "usulnyuk-security",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Usulnyuk (usn): local SBK (Saebyeok) agent firewall, antivirus, AI-model scanner and OSV dependency audit with signed threat intel, plus HWN (Hwanghon) deception, ransomware freeze and MITRE/OWASP red-team drill, for Gemini CLI and Antigravity.",
   "mcpServers": {
     "usulnyuk": {

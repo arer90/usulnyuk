@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "usulnyuk",
   "display_name": "Usulnyuk (usn)",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Local security for AI agents: agent-action firewall, file and dependency scans, YARA rule checks and privacy scrubbing, as a read-only MCP server.",
   "long_description": "Runs the `usn` binary on your machine as a read-only MCP server (`usn mcp serve --scope readonly --privacy strict`). Nothing is sent anywhere. Bundles macOS (Apple silicon), Linux (x86_64, static) and Windows (x86_64) builds.",
   "author": {

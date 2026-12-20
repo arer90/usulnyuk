@@ -1,7 +1,7 @@
 {
   "name": "usulnyuk",
   "displayName": "Usulnyuk",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Local Rust security toolkit: SBK agent firewall enforced before each tool call, malware and AI-model scanning, OSV dependency audit with signed daily threat intel, YARA validator, PII scrubber and HWN deception. Runs on your machine through the usn binary; no data leaves it.",
   "author": {
     "name": "arer90",
