@@ -200,7 +200,8 @@ pub fn open_symmetric(
     mac_hasher.update(aad);
     mac_hasher.update(&sealed.ciphertext);
     let expected_mac = mac_hasher.finalize();
-    if expected_mac.as_bytes() != &sealed.blake3_mac {
+    // blake3::Hash compares in constant time; comparing the byte arrays would not.
+    if expected_mac != blake3::Hash::from(sealed.blake3_mac) {
         return Err(CryptoError::DecryptFailed);
     }
 
@@ -692,6 +693,11 @@ mod tests {
             let mut sealed = seal_symmetric(tier, &key, msg, aad).unwrap();
             let opened = open_symmetric(&sealed, &key, aad).unwrap();
             assert_eq!(opened.as_slice(), msg);
+
+            // Tampering the MAC (even its last byte) must fail
+            sealed.blake3_mac[31] ^= 0x01;
+            assert!(open_symmetric(&sealed, &key, aad).is_err());
+            sealed.blake3_mac[31] ^= 0x01;
 
             // Tampering ciphertext must fail
             sealed.ciphertext[0] ^= 0xFF;
