@@ -2,7 +2,7 @@
   "name": "usulnyuk",
   "displayName": "Usulnyuk",
   "version": "0.4.0",
-  "description": "Usulnyuk guide-only skills for AI-agent security: review proposed agent actions, review projects for malware signs and risky dependencies, check YARA rule quality, redact logs, design decoys and canaries, and run a 12-scenario red-team tabletop review. Runs no commands.",
+  "description": "Usulnyuk AI-agent security skills with threat-intel lookups: review proposed agent actions, check package versions against OSV advisories (PyPI, npm, crates.io) and validate YARA rules through the Usulnyuk lookup server, redact logs, design decoys and canaries, and run a 12-scenario red-team tabletop review. The server receives only package names, versions, advisory ids and rules you choose to validate.",
   "author": {
     "name": "arer90",
     "url": "https://github.com/arer90/usulnyuk"
