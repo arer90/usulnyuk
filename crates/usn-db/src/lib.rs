@@ -277,6 +277,25 @@ impl UsnDatabase {
         Ok(())
     }
 
+    /// Every stored CVE advisory (the dependency auditor indexes them in memory).
+    pub fn all_cves(&self) -> Result<Vec<CveRecord>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT cve_id, ecosystem, package, affected_prefix, severity, summary, remediation FROM cve_advisories",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(CveRecord {
+                cve_id: r.get(0)?,
+                ecosystem: r.get(1)?,
+                package: r.get(2)?,
+                affected_prefix: r.get(3)?,
+                severity: r.get(4)?,
+                summary: r.get(5)?,
+                remediation: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Search offline CVEs by package name, CVE ID, or keyword.
     pub fn search_cves(&self, query: &str, limit: usize) -> Result<Vec<CveRecord>, DbError> {
         let pattern = format!("%{}%", query.to_lowercase());

@@ -1615,6 +1615,7 @@ dependencies = [
  "thiserror",
  "usn-crypto",
  "usn-db",
+ "usn-vuln",
 ]
 
 [[package]]

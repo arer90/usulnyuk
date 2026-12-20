@@ -114,8 +114,12 @@ usn sbk rollback --vault ~/.usulnyuk/quarantine --id <quarantine-id>
 2. **Official Threat-Intel Updates** (daily, signed, local-only):
    ```bash
    # Fetch and apply the latest pack (run daily, e.g. from cron or Task Scheduler)
-   usn intel update --db ~/.usulnyuk/usulnyuk.db --yara-out-dir ~/.usulnyuk/rules
+   usn intel update
    ```
+   By default the pack goes to `$USN_HOME/intel` (`~/.usulnyuk/intel`): `usulnyuk.db` and `rules/`.
+   `usn vuln audit` (and the MCP `usn_vuln_audit` tool) read the CVE advisories from there, so a
+   pinned dependency in `requirements.txt`, `package-lock.json` or `Cargo.lock` that an OSV range
+   covers is reported. Python requirements count only when pinned with `==`.
    The publisher key is built into `usn` (from v0.3.0), so it arrives through the attested release
    binary instead of a separate download. For reference, [`keys/intel.pub.json`](keys/intel.pub.json)
    has SHA-256 `d3fe92c451f8639382b031cb48ece26813f9cfa99b9a08c8b61c8d718b10a516`. `--pinned-key`

@@ -7,6 +7,16 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 
 ## [Unreleased]
 
+### Added
+- `vuln audit` checks dependencies against the CVE advisories of the applied intel pack, not only
+  the built-in list. Advisories can carry OSV version ranges (`osv:>=1.2.0,<1.4.3;=0.9.9`), compared
+  as versions (3.1.10 is newer than 3.1.3; pre-releases sort before their release); PyPI names are
+  normalized (PEP 503). Older packs with version prefixes still match.
+
+### Changed
+- `intel update` without `--db` applies the pack to `$USN_HOME/intel/usulnyuk.db` and its rules to
+  `$USN_HOME/intel/rules` (directory 0700), instead of `./usulnyuk.db` in the current directory.
+
 ### Security
 - Agent firewall v5: an agent can no longer switch the firewall off in one allowed call. Writes,
   moves, deletes, in-place edits and redirects into agent hook configs, the `usn` binary or

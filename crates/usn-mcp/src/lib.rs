@@ -29,7 +29,6 @@ use usn_selfprotect::{harden_process_memory, verify_and_self_heal_from_anchor};
 use usn_storage::{
     check_disk_health, protect_file, verify_and_heal, DEFAULT_DATA_SHARDS, DEFAULT_PARITY_SHARDS,
 };
-use usn_vuln::audit_directory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -414,7 +413,11 @@ fn dispatch_tool_call(
         "usn_vuln_audit" => {
             let p = req_str(&args, "path")?;
             let check_ports = args.get("check_ports").and_then(|v| v.as_bool()).unwrap_or(false);
-            serde_json::to_value(audit_directory(&PathBuf::from(p), check_ports))
+            // The applied intel feed adds CVE advisories; without one only the built-in list is used.
+            let feed = usn_intel::default_intel_dir()
+                .and_then(|d| usn_intel::load_cve_feed(&d.join("usulnyuk.db")).ok())
+                .unwrap_or_default();
+            serde_json::to_value(usn_vuln::audit_directory_with_feed(&PathBuf::from(p), check_ports, &feed))
                 .map_err(|e| (-32603, e.to_string()))?
         }
         "usn_storage_health" => {
