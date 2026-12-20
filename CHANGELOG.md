@@ -7,6 +7,16 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 
 ## [Unreleased]
 
+### Security
+- Agent firewall v5: an agent can no longer switch the firewall off in one allowed call. Writes,
+  moves, deletes, in-place edits and redirects into agent hook configs, the `usn` binary or
+  `~/.usulnyuk` ask, as does reading the decoy registry. Writes to shell rc files, `.git/hooks`,
+  LaunchAgents, systemd user units and cron ask; written scripts are judged by their contents,
+  and running a flagged one later asks again. Other MCP servers' command and path arguments get
+  the same checks. Wrapper flags that take a value (`sudo -u`, `timeout -s`, `xargs -a`, ...),
+  `su -c`, shell functions, heredocs, `git -c` commands and new credential stores are covered;
+  public `~/.ssh` files and HTTPS `Authorization` headers no longer ask.
+
 ## [0.3.0] - 2026-12-20
 
 ### Security

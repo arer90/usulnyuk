@@ -1326,7 +1326,7 @@ fn analyze(text: &str, depth: usize, f: &mut Findings) -> bool {
             if downloaded.contains(b) {
                 f.add("download-exec", format!("runs `{b}`, which this command line downloaded"));
             } else if f.prior.contains(b) {
-                f.add("download-exec", format!("runs `{b}`, which an earlier call in this session downloaded"));
+                f.add("download-exec", format!("runs `{b}`, which an earlier call in this session downloaded or wrote as a flagged script"));
             }
         }
 
