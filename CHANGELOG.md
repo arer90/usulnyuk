@@ -7,6 +7,11 @@ each release). Goals and engine roles are in [VISION.md](VISION.md).
 
 ## [Unreleased]
 
+### Security
+- The hosted endpoint refuses tool arguments, query parameters and body fields that a tool or route
+  does not declare, matching the `additionalProperties: false` schemas it publishes. Before this,
+  extra fields were ignored but still accepted. Rejections do not echo the field names.
+
 ### Fixed
 - The hosted endpoint's package lookup listed an advisory twice when the engine knew it from both
   its built-in list and the intel pack (for example CVE-2025-32434 for torch 2.5.1). Each

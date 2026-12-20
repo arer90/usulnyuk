@@ -110,6 +110,15 @@ const NAME_RE = /^(@[a-z0-9][a-z0-9._-]{0,63}\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,127
 const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
 const QUERY_RE = /^[A-Za-z0-9@/._:-]{2,64}$/;
 
+// Each tool and route takes exactly the fields it declares; anything else is refused, so
+// nothing beyond a public identifier is accepted. Field names are not echoed back.
+function onlyFields(obj, allowed) {
+  need(obj !== null && typeof obj === "object" && !Array.isArray(obj), "arguments must be an object");
+  const extra = Object.keys(obj).filter((k) => !allowed.includes(k));
+  need(extra.length === 0, `unexpected argument; allowed: ${allowed.join(", ") || "none"}`);
+  return obj;
+}
+
 function need(cond, msg) {
   if (!cond) throw new HttpError(400, msg);
 }
@@ -291,7 +300,8 @@ async function handleMcp(rpc) {
       const tool = Object.hasOwn(TOOLS, name) ? TOOLS[name] : null;
       if (!tool) return ok({ ...wrap({ error: `Unknown tool: ${String(name).slice(0, 64)}` }), isError: true });
       try {
-        return ok({ ...wrap(await tool(rpc.params?.arguments || {})), isError: false });
+        const declared = Object.keys(MCP_TOOLS.find((t) => t.name === name).inputSchema.properties);
+        return ok({ ...wrap(await tool(onlyFields(rpc.params?.arguments ?? {}, declared))), isError: false });
       } catch (err) {
         if (err instanceof HttpError) return ok({ ...wrap({ error: err.publicMessage }), isError: true });
         throw err;
@@ -333,7 +343,7 @@ function openapiSchema(serverUrl) {
           operationId: "yaraValidate",
           summary: "Validate a YARA rule you wrote",
           "x-openai-isConsequential": false,
-          requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { rule: { type: "string" } }, required: ["rule"] } } } },
+          requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { rule: { type: "string" } }, required: ["rule"], additionalProperties: false } } } },
           responses: { 200: { description: "Validator report", content: json } },
         },
       },
@@ -345,10 +355,10 @@ function openapiSchema(serverUrl) {
 }
 
 const REST = {
-  "GET /api/v1/vuln-lookup": (u) => vulnLookup({ ecosystem: u.searchParams.get("ecosystem"), package: u.searchParams.get("package"), version: u.searchParams.get("version") }),
-  "GET /api/v1/advisories": (u) => advisorySearch({ query: u.searchParams.get("query") }),
-  "POST /api/v1/yara/validate": (_u, body) => yaraValidate(body),
-  "GET /api/v1/intel/status": () => intelStatus(),
+  "GET /api/v1/vuln-lookup": (u) => onlyFields(Object.fromEntries(u.searchParams), ["ecosystem", "package", "version"]) && vulnLookup({ ecosystem: u.searchParams.get("ecosystem"), package: u.searchParams.get("package"), version: u.searchParams.get("version") }),
+  "GET /api/v1/advisories": (u) => onlyFields(Object.fromEntries(u.searchParams), ["query"]) && advisorySearch({ query: u.searchParams.get("query") }),
+  "POST /api/v1/yara/validate": (_u, body) => yaraValidate(onlyFields(body, ["rule"])),
+  "GET /api/v1/intel/status": (u) => onlyFields(Object.fromEntries(u.searchParams), []) && intelStatus(),
 };
 // Routes of earlier versions that took commands, logs or files: gone for good.
 const RETIRED = ["/api/v1/sbk/agent-guard", "/api/v1/intel/verify-yara", "/api/v1/privacy/scrub", "/api/v1/hwn/redteam", "/api/v1/status", "/api/v1/sbk/scan", "/api/v1/incidents", "/api/v1/events/stream", "/api/v1/triage/packet", "/api/v1/demo/agent-firewall", "/api/v1/demo/yara", "/api/v1/hwn/cloak-demo", "/api/v1/local-setup"];

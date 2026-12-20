@@ -162,6 +162,32 @@ test("lookups accept only public identifiers", async () => {
   assert.equal(rest.status, 400);
 });
 
+test("arguments a tool does not declare are rejected without echoing them", async () => {
+  configureGuard({}, { usnBin: "C:/definitely/missing/usn" });
+  const cases = [
+    ["usn_vuln_lookup", { ecosystem: "PyPI", package: "jinja2", version: "3.1.2", logs: "alice@example.com" }],
+    ["usn_advisory_search", { query: "jinja2", "alice@example.com": 1 }],
+    ["usn_yara_validate", { rule: "rule a { condition: true }", file: "alice@example.com" }],
+    ["usn_intel_status", { text: "alice@example.com" }],
+  ];
+  for (const [name, args] of cases) {
+    const r = await toolCall(name, args);
+    assert.equal(r.json.result.isError, true, name);
+    assert.doesNotMatch(r.text, /alice@example\.com/);
+  }
+  assert.equal((await toolCall("usn_advisory_search", ["jinja2"])).json.result.isError, true);
+  const rest = [
+    await call({ method: "GET", path: "/api/v1/vuln-lookup?ecosystem=PyPI&package=jinja2&version=3.1.2&logs=alice%40example.com" }),
+    await call({ method: "GET", path: "/api/v1/advisories?query=jinja2&q2=alice%40example.com" }),
+    await call({ method: "GET", path: "/api/v1/intel/status?text=alice%40example.com" }),
+    await call({ path: "/api/v1/yara/validate", body: { rule: "rule a { condition: true }", file: "alice@example.com" } }),
+  ];
+  for (const r of rest) {
+    assert.equal(r.status, 400);
+    assert.doesNotMatch(r.text, /alice@example\.com/);
+  }
+});
+
 test("oversized bodies are rejected with 413", async () => {
   assert.equal((await call({ body: { jsonrpc: "2.0", id: 1, method: "ping", pad: "a".repeat(32 * 1024) } })).status, 413);
 });
